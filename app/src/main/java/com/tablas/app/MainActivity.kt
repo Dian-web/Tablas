@@ -4557,9 +4557,7 @@ private fun AjustesScreen(
                     Text(
                         "Se borrarán las estrellitas ⭐, las chispas ✨, las " +
                             "coronas 👑, el botín 🎁 y la intro vista. El juego " +
-                            "volverá a empezar como nuevo.
-
-" +
+                            "volverá a empezar como nuevo.\n\n" +
                             "La llave de Gemini y la voz activada NO se borran.",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
