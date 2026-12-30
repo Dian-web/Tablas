@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<!--
+  ¡A Multiplicar! — Diseño actual (v1.0.2) en un solo HTML autocontenido.
+  App de tablas de multiplicar para un niño de 7 años, con Tito el zorro.
+  Lógica que enseña: a × b = a sumado b veces (3 × 8 = 3+3+3+3+3+3+3+3).
+  Este archivo replica el diseño actual para pedir un diseño 2.0 a partir de él.
+-->
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>¡A Multiplicar!</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  :root{
+    --ink:#023047; --cream:#FFF6E9; --softblue:#8ECAE6; --blue:#219EBC;
+    --amber:#FFB703; --orange:#FB8500; --green:#2A9D8F; --pink:#EF476F;
+    --purple:#7B5EA7; --redsoft:#E76F51;
+  }
+  body{
+    font-family:"Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
+    color:var(--ink); min-height:100dvh;
+    background:linear-gradient(180deg,#FFF6E9 0%,#FFE8C7 55%,#DFF3FA 100%);
+    overflow-x:hidden;
+  }
+  .bubble{position:fixed;border-radius:50%;opacity:.35;pointer-events:none;animation:wobble 9s ease-in-out infinite alternate;}
+  @keyframes wobble{from{transform:translateY(-10px)}to{transform:translateY(14px)}}
+  main{max-width:480px;margin:0 auto;padding:18px 22px 32px;position:relative;z-index:1;}
+  .screen{display:none;flex-direction:column;align-items:center;}
+  .screen.active{display:flex;}
+  h1{font-size:44px;font-weight:900;text-align:center;line-height:1.05;}
+  h2{font-size:30px;font-weight:900;}
+  .total-stars{font-size:22px;font-weight:800;color:var(--orange);margin-top:4px;}
+  .mascot{display:flex;align-items:center;gap:8px;margin:14px 0;}
+  .mascot .face{font-size:54px;animation:bounce .7s ease-in-out infinite alternate;}
+  @keyframes bounce{from{transform:translateY(0)}to{transform:translateY(-6px)}}
+  .mascot .msg{background:rgba(255,255,255,.9);border:2px solid var(--amber);border-radius:20px;
+    padding:10px 14px;font-size:19px;font-weight:700;}
+  .bigbtn{display:block;width:100%;border:3px solid rgba(255,255,255,.65);border-radius:28px;
+    color:#fff;font-size:25px;font-weight:900;padding:16px 20px;cursor:pointer;font-family:inherit;
+    transition:transform .08s;}
+  .bigbtn:active{transform:scale(.97);}
+  .choose{font-size:26px;font-weight:900;margin:22px 0 12px;}
+  .worlds{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;width:100%;}
+  .world{border:3px solid rgba(255,255,255,.65);border-radius:28px;color:#fff;cursor:pointer;
+    padding:14px 0;font-family:inherit;transition:transform .08s;}
+  .world:active{transform:scale(.96);}
+  .world .num{font-size:40px;font-weight:900;line-height:1;}
+  .world .stars{font-size:16px;letter-spacing:2px;}
+  .subtitle{font-size:17px;font-weight:700;color:rgba(2,48,71,.7);text-align:center;margin-top:10px;}
+  .topbar{display:flex;align-items:center;gap:12px;width:100%;}
+  .back{width:56px;height:56px;flex:none;border:none;border-radius:50%;background:rgba(255,255,255,.85);
+    font-size:26px;cursor:pointer;}
+  .lead{font-size:22px;font-weight:800;text-align:center;margin:6px 0 18px;}
+  .parts{display:flex;align-items:flex-start;gap:4px;}
+  .part{display:flex;flex-direction:column;align-items:center;}
+  .part .box{border-radius:18px;padding:6px 16px;color:#fff;font-size:40px;font-weight:900;}
+  .part .name{font-size:16px;font-weight:900;margin-top:4px;}
+  .op{font-size:44px;font-weight:900;}
+  .note{font-size:17px;font-weight:700;color:rgba(2,48,71,.75);text-align:center;margin-top:10px;}
+  .visual{width:100%;background:rgba(255,255,255,.75);border-radius:24px;padding:14px;
+    display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:16px;}
+  .visual .vtitle{font-size:20px;font-weight:900;}
+  .rows{display:flex;flex-direction:column;gap:5px;align-items:center;}
+  .rowdots{display:flex;gap:5px;border-radius:14px;padding:4px 8px;}
+  .dot{border-radius:50%;}
+  .vsum{font-size:17px;font-weight:800;color:rgba(2,48,71,.8);text-align:center;}
+  .meaning{font-size:20px;font-weight:900;text-align:center;margin-top:14px;}
+  .steppers{display:flex;align-items:center;gap:18px;margin-top:10px;}
+  .stepper{display:flex;align-items:center;gap:8px;}
+  .stepbtn{width:52px;height:52px;border:none;border-radius:50%;color:#fff;font-size:30px;
+    font-weight:900;cursor:pointer;}
+  .stepval{font-size:38px;font-weight:900;width:52px;text-align:center;}
+  .maprow{width:100%;background:rgba(255,255,255,.8);border:2px solid;border-radius:22px;
+    padding:10px 18px;margin-bottom:10px;cursor:pointer;text-align:left;font-family:inherit;color:var(--ink);}
+  .maprow .line{display:flex;justify-content:space-between;font-size:30px;font-weight:900;}
+  .maprow .sum{font-size:16px;font-weight:700;color:rgba(2,48,71,.65);}
+  .maprow .visual{margin-top:10px;}
+  .hud{display:flex;align-items:center;justify-content:space-between;width:100%;}
+  .hud .where{font-size:22px;font-weight:900;}
+  .hud .score{font-size:22px;font-weight:900;color:var(--orange);}
+  .path{font-size:24px;letter-spacing:3px;margin:12px 0 4px;text-align:center;}
+  .question{width:100%;background:rgba(255,255,255,.85);border:3px solid;border-radius:32px;
+    padding:22px 0;text-align:center;font-size:64px;font-weight:900;margin-top:6px;}
+  .options{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:100%;margin-top:14px;}
+  .option{border:3px solid rgba(255,255,255,.65);border-radius:26px;color:#fff;font-size:36px;
+    font-weight:900;padding:18px 0;cursor:pointer;font-family:inherit;transition:transform .08s;}
+  .option:active{transform:scale(.96);}
+  .option:disabled{cursor:default;}
+  .feedback{font-size:19px;font-weight:800;text-align:center;margin:16px 0 14px;}
+  .trophy{font-size:84px;animation:pop .6s cubic-bezier(.34,1.56,.64,1);}
+  @keyframes pop{from{transform:scale(.4)}to{transform:scale(1)}}
+  .result-title{font-size:42px;font-weight:900;text-align:center;}
+  .result-stars{font-size:56px;letter-spacing:4px;margin:10px 0;}
+  .result-text{font-size:23px;font-weight:800;text-align:center;}
+  .medal{font-size:26px;font-weight:900;color:var(--orange);margin:14px 0 28px;}
+  #confetti{position:fixed;inset:0;pointer-events:none;z-index:5;}
+  .spacer{height:14px;}
+</style>
+</head>
+<body>
+<div class="bubble" style="width:92px;height:92px;left:4%;top:6%;background:#8ECAE6"></div>
+<div class="bubble" style="width:120px;height:120px;right:2%;top:12%;background:#FFB703"></div>
+<div class="bubble" style="width:144px;height:144px;right:6%;bottom:8%;background:#FFC8DD"></div>
+<div class="bubble" style="width:108px;height:108px;left:2%;bottom:6%;background:#BDE0FE"></div>
+<div class="bubble" style="width:60px;height:60px;left:52%;top:2%;background:#CDB4DB"></div>
+<canvas id="confetti"></canvas>
+
+<main>
+  <!-- Portada de mundos -->
+  <section id="home" class="screen active">
+    <h1>¡A Multiplicar!</h1>
+    <div class="total-stars" id="totalStars">⭐ 0 estrellitas</div>
+    <div class="mascot"><div class="face">🦊</div><div class="msg">¡Hola! Soy Tito. ¿Jugamos a multiplicar? 🎮</div></div>
+    <button class="bigbtn" style="background:var(--purple)" onclick="show('secreto')">🔑 El secreto de Tito</button>
+    <div class="choose">Elige un mundo 👇</div>
+    <div class="worlds" id="worlds"></div>
+    <div class="spacer"></div>
+    <button class="bigbtn" style="background:var(--pink);font-size:28px" onclick="startPractice(null)">🚀 ¡Reto mezclado!</button>
+    <div class="subtitle">Todas las tablas revueltas, como un juego 🎲</div>
+  </section>
+
+  <!-- El secreto de Tito: qué es multiplicar -->
+  <section id="secreto" class="screen">
+    <div class="topbar"><button class="back" onclick="show('home')">⬅️</button><h2>El secreto de Tito 🔑</h2></div>
+    <div class="mascot"><div class="face">🦊</div><div class="msg">Te enseño mi truco para multiplicar ✨</div></div>
+    <div class="lead">Multiplicar es sumar el mismo número varias veces 🎁</div>
+    <div class="parts" id="parts"></div>
+    <div class="note">Los factores se multiplican<br>y el resultado es el producto ✨</div>
+    <div id="secretoVisual"></div>
+    <div class="meaning" id="secretoMeaning"></div>
+    <div class="note" id="secretoArray"></div>
+    <div class="choose">¡Pruébalo tú! Cambia los números 👇</div>
+    <div class="steppers">
+      <div class="stepper">
+        <button class="stepbtn" style="background:var(--blue)" onclick="stepA(-1)">−</button>
+        <div class="stepval" id="valA">3</div>
+        <button class="stepbtn" style="background:var(--blue)" onclick="stepA(1)">+</button>
+      </div>
+      <div class="op" style="font-size:34px">×</div>
+      <div class="stepper">
+        <button class="stepbtn" style="background:var(--pink)" onclick="stepB(-1)">−</button>
+        <div class="stepval" id="valB">4</div>
+        <button class="stepbtn" style="background:var(--pink)" onclick="stepB(1)">+</button>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <button class="bigbtn" id="flipBtn" style="background:var(--orange);font-size:21px" onclick="flip()"></button>
+    <div class="note">Si giras el arreglo, los puntitos son los mismos 😲</div>
+  </section>
+
+  <!-- Mapa del mundo: aprender la tabla -->
+  <section id="mapa" class="screen">
+    <div class="topbar"><button class="back" onclick="show('home')">⬅️</button><h2 id="mapaTitle"></h2></div>
+    <div class="mascot"><div class="face">🦊</div><div class="msg">Mira el mapa del mundo y luego ¡a jugar! 🗺️</div></div>
+    <div class="note" id="mapaNote" style="margin-bottom:16px"></div>
+    <div id="mapaRows" style="width:100%"></div>
+    <div class="spacer"></div>
+    <button class="bigbtn" id="mapaPlay" style="font-size:28px">🎮 ¡A practicar!</button>
+  </section>
+
+  <!-- Práctica -->
+  <section id="practica" class="screen">
+    <div class="hud">
+      <button class="back" onclick="show('home')">⬅️</button>
+      <div class="where" id="hudWhere"></div>
+      <div class="score" id="hudScore"></div>
+    </div>
+    <div class="path" id="path"></div>
+    <div class="mascot"><div class="face" id="pFace">🦊</div><div class="msg" id="pMsg"></div></div>
+    <div class="question" id="question"></div>
+    <div class="spacer"></div>
+    <button class="bigbtn" id="hintBtn" style="background:var(--blue);font-size:20px;width:auto;padding:12px 26px" onclick="showHint()">👀 Ver los puntitos</button>
+    <div id="hintVisual" style="width:100%"></div>
+    <div class="options" id="options"></div>
+    <div class="feedback" id="feedback"></div>
+    <button class="bigbtn" id="nextBtn" style="background:var(--green);font-size:26px;display:none" onclick="next()"></button>
+  </section>
+
+  <!-- Celebración -->
+  <section id="resultado" class="screen" style="justify-content:center;min-height:80dvh">
+    <div class="trophy">🦊🏆</div>
+    <div class="result-title" id="rTitle"></div>
+    <div class="result-stars" id="rStars"></div>
+    <div class="result-text" id="rText"></div>
+    <div class="medal" id="rMedal"></div>
+    <button class="bigbtn" style="background:var(--green);font-size:27px" onclick="startPractice(currentTable)">🔁 ¡Otra vez!</button>
+    <div class="spacer"></div>
+    <button class="bigbtn" style="background:var(--blue);font-size:27px" onclick="show('home')">🏠 Mundos</button>
+  </section>
+</main>
+
+<script>
+const COLORS={2:'#EF476F',3:'#FF8FA3',4:'#FB8500',5:'#FFB703',6:'#2A9D8F',7:'#219EBC',8:'#4361EE',9:'#7B5EA7',10:'#9D4EDD'};
+const CHEERS=['¡Esooo! 🎉','¡Muy bien, campeón! 🏆','¡Lo lograste! ⭐','¡Eres rapidísimo! 🚀','¡Genial! 🎈','¡Súper! 🌈'];
+const ENCOURAGE=['¡Casi! Mira los puntitos 👀','No pasa nada, ¡a la otra! 💪','¡Buen intento! Fíjate bien 🦊','¡Tú puedes! Cuenta la suma 🎁'];
+let sA=3,sB=4,currentTable=null,questions=[],qIndex=0,correctCount=0,streak=0,answered=false,hintShown=false;
+
+function sumaRepetida(a,b){ return b<=6 ? Array(b).fill(a).join(' + ') : a+' + '+a+' + '+a+' + … + '+a; }
+function veces(b){ return b===1?'vez':'veces'; }
+// a × b = a sumado b veces: b filas con a puntitos en cada fila.
+function visualHTML(a,b,color,showCount=true){
+  const dot=Math.max(a,b)<=5?26:(Math.max(a,b)<=7?21:16);
+  let rows='';
+  for(let r=0;r<b;r++){
+    rows+='<div class="rowdots" style="background:'+color+(r%2===0?'29':'14')+'">';
+    for(let c=0;c<a;c++) rows+='<div class="dot" style="width:'+dot+'px;height:'+dot+'px;background:'+color+'"></div>';
+    rows+='</div>';
+  }
+  return '<div class="visual"><div class="vtitle">'+a+' sumado '+b+' '+veces(b)+'</div>'
+    +'<div class="rows">'+rows+'</div>'
+    +(showCount?'<div class="vsum">'+sumaRepetida(a,b)+' = '+(a*b)+'</div>':'')+'</div>';
+}
+function stars(table){ return +(localStorage.getItem(table===null?'best_reto':'best_'+table)||0); }
+function saveStars(table,n){ if(n>stars(table)) localStorage.setItem(table===null?'best_reto':'best_'+table,n); }
+
+function show(id){
+  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  window.scrollTo(0,0);
+  if(id==='home') renderHome();
+  if(id==='secreto') renderSecreto();
+}
+function renderHome(){
+  let total=stars(null); for(let t=2;t<=10;t++) total+=stars(t);
+  document.getElementById('totalStars').textContent='⭐ '+total+' estrellitas';
+  document.getElementById('worlds').innerHTML=[2,3,4,5,6,7,8,9,10].map(t=>
+    '<button class="world" style="background:'+COLORS[t]+'" onclick="openMap('+t+')">'
+    +'<div class="num">'+t+'</div><div class="stars">'
+    +'⭐'.repeat(stars(t))+'☆'.repeat(3-stars(t))+'</div></button>').join('');
+}
+function renderSecreto(){
+  document.getElementById('valA').textContent=sA;
+  document.getElementById('valB').textContent=sB;
+  document.getElementById('parts').innerHTML=
+    '<div class="part"><div class="box" style="background:var(--blue)">'+sA+'</div><div class="name" style="color:var(--blue)">factor</div></div>'
+    +'<div class="op"> × </div>'
+    +'<div class="part"><div class="box" style="background:var(--pink)">'+sB+'</div><div class="name" style="color:var(--pink)">factor</div></div>'
+    +'<div class="op"> = </div>'
+    +'<div class="part"><div class="box" style="background:var(--green)">'+(sA*sB)+'</div><div class="name" style="color:var(--green)">producto</div></div>';
+  document.getElementById('secretoVisual').innerHTML=visualHTML(sA,sB,'#219EBC');
+  document.getElementById('secretoMeaning').textContent=sA+' × '+sB+' quiere decir: '+sA+' sumado '+sB+' '+veces(sB);
+  document.getElementById('secretoArray').textContent='También es un arreglo: '+sB+' filas con '+sA+' en cada fila 🧱';
+  document.getElementById('flipBtn').textContent='🔄 ¡Gíralo! '+sB+' × '+sA+' también es '+(sA*sB);
+}
+function stepA(d){ sA=Math.min(6,Math.max(2,sA+d)); renderSecreto(); }
+function stepB(d){ sB=Math.min(6,Math.max(2,sB+d)); renderSecreto(); }
+function flip(){ [sA,sB]=[sB,sA]; renderSecreto(); }
+
+function openMap(table){
+  currentTable=table;
+  const color=COLORS[table];
+  document.getElementById('mapaTitle').textContent='🌍 Mundo del '+table;
+  document.getElementById('mapaNote').innerHTML=table+' × un número = el '+table
+    +' sumado ese número de veces 🎁<br>Toca una fila para ver los puntitos 👇';
+  document.getElementById('mapaRows').innerHTML=[1,2,3,4,5,6,7,8,9,10].map(b=>
+    '<button class="maprow" style="border-color:'+color+'80" onclick="toggleRow(this,'+table+','+b+')">'
+    +'<div class="line"><span>'+table+' × '+b+'</span><span style="color:'+color+'">= '+(table*b)+'</span></div>'
+    +'<div class="sum">'+sumaRepetida(table,b)+' = '+(table*b)+'</div>'
+    +'<div class="slot"></div></button>').join('');
+  const play=document.getElementById('mapaPlay');
+  play.style.background=color;
+  play.onclick=()=>startPractice(table);
+  show('mapa');
+}
+function toggleRow(el,table,b){
+  const slot=el.querySelector('.slot');
+  const open=slot.innerHTML!=='';
+  document.querySelectorAll('#mapaRows .slot').forEach(s=>s.innerHTML='');
+  if(!open) slot.innerHTML=visualHTML(table,b,COLORS[table]);
+}
+
+function shuffle(arr){ return arr.sort(()=>Math.random()-.5); }
+function startPractice(table){
+  currentTable=table;
+  questions = table!==null
+    ? shuffle([1,2,3,4,5,6,7,8,9,10]).map(b=>[table,b])
+    : Array.from({length:10},()=>[2+Math.floor(Math.random()*9),2+Math.floor(Math.random()*9)]);
+  qIndex=0; correctCount=0; streak=0;
+  show('practica'); renderQuestion();
+}
+function optionsFor(a,b){
+  const correct=a*b;
+  const cand=shuffle([correct+a,correct-a,correct+b,correct-b,correct+1,correct-1,
+    correct+2,correct-2,(a+1)*b,a*(b+1),correct+10,correct-10]
+    .filter((v,i,arr)=>v>0&&v!==correct&&arr.indexOf(v)===i));
+  return shuffle([correct,...cand.slice(0,3)]);
+}
+function renderQuestion(){
+  answered=false; hintShown=false;
+  const [a,b]=questions[qIndex];
+  const color=currentTable!==null?COLORS[currentTable]:'#EF476F';
+  document.getElementById('hudWhere').textContent=currentTable!==null?'🌍 Mundo del '+currentTable:'🚀 Reto mezclado';
+  document.getElementById('hudScore').textContent=streak>=2?'🔥 '+streak:'⭐ '+correctCount;
+  document.getElementById('path').textContent=questions.map((_,i)=>i<qIndex?'⭐':(i===qIndex?'🌟':'☆')).join('');
+  document.getElementById('pFace').textContent='🦊';
+  document.getElementById('pMsg').textContent='¿Cuánto es…? ¡Tú sabes! 🧠';
+  const q=document.getElementById('question');
+  q.textContent=a+' × '+b+' = ?'; q.style.borderColor=color+'99';
+  document.getElementById('hintBtn').style.display='';
+  document.getElementById('hintVisual').innerHTML='';
+  document.getElementById('feedback').textContent='';
+  document.getElementById('nextBtn').style.display='none';
+  document.getElementById('options').innerHTML=optionsFor(a,b).map(o=>
+    '<button class="option" style="background:'+color+'" onclick="answer(this,'+o+')">'+o+'</button>').join('');
+}
+function showHint(){
+  hintShown=true;
+  const [a,b]=questions[qIndex];
+  const color=currentTable!==null?COLORS[currentTable]:'#EF476F';
+  document.getElementById('hintBtn').style.display='none';
+  document.getElementById('hintVisual').innerHTML=visualHTML(a,b,color,answered);
+  if(!answered) document.getElementById('pMsg').textContent='Cuenta los puntitos, ¡tú puedes! 👀';
+}
+function answer(btn,option){
+  if(answered) return;
+  answered=true;
+  const [a,b]=questions[qIndex];
+  const correct=a*b, wasCorrect=option===correct;
+  const color=currentTable!==null?COLORS[currentTable]:'#EF476F';
+  document.querySelectorAll('.option').forEach(o=>{
+    const v=parseInt(o.textContent);
+    o.disabled=true;
+    if(v===correct){ o.style.background='#2A9D8F'; o.textContent=v+' ✅'; }
+    else if(o===btn){ o.style.background='#E76F51'; }
+    else o.style.background=color+'59';
+  });
+  if(wasCorrect){
+    correctCount++; streak++;
+    document.getElementById('pFace').textContent='🦊🎉';
+    document.getElementById('pMsg').textContent=CHEERS[qIndex%CHEERS.length];
+    confetti(false); tone([659.25,880]);
+  }else{
+    streak=0;
+    document.getElementById('pFace').textContent='🦊💪';
+    document.getElementById('pMsg').textContent=ENCOURAGE[qIndex%ENCOURAGE.length];
+    if(!hintShown) showHint(); else document.getElementById('hintVisual').innerHTML=visualHTML(a,b,color,true);
+    tone([329.63,261.63]);
+  }
+  document.getElementById('hudScore').textContent=streak>=2?'🔥 '+streak:'⭐ '+correctCount;
+  document.getElementById('feedback').textContent=(wasCorrect?'':'Era '+correct+': ')
+    +a+' sumado '+b+' '+veces(b)+': '+sumaRepetida(a,b)+' = '+correct+' 🎁';
+  const nextBtn=document.getElementById('nextBtn');
+  nextBtn.textContent=qIndex===questions.length-1?'🏁 ¡Terminar!':'➡️ Siguiente';
+  nextBtn.style.display='';
+}
+function next(){
+  if(qIndex===questions.length-1) finish();
+  else{ qIndex++; renderQuestion(); }
+}
+function finish(){
+  const total=questions.length;
+  const earned=correctCount>=8?3:(correctCount>=5?2:1);
+  saveStars(currentTable,earned);
+  document.getElementById('rTitle').textContent=earned===3?'¡INCREÍBLE! 🎉':(earned===2?'¡Muy bien! 🎈':'¡Buen trabajo! 💪');
+  document.getElementById('rStars').textContent='⭐'.repeat(earned)+'☆'.repeat(3-earned);
+  document.getElementById('rText').innerHTML=(currentTable!==null
+    ?'Completaste el Mundo del '+currentTable+' 🌍':'Completaste el Reto mezclado 🚀')
+    +'<br>Acertaste '+correctCount+' de '+total;
+  document.getElementById('rMedal').textContent=earned===3?'🥇 ¡Medalla de oro!':(earned===2?'🥈 ¡Medalla de plata!':'🥉 ¡Medalla de bronce!');
+  show('resultado'); confetti(true); tone([523.25,659.25,783.99,1046.5]);
+}
+let audioCtx=null;
+function tone(freqs){
+  try{
+    audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+    freqs.forEach((f,i)=>{
+      const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+      o.frequency.value=f; o.type='sine';
+      const t=audioCtx.currentTime+i*.14;
+      g.gain.setValueAtTime(0,t);
+      g.gain.linearRampToValueAtTime(.18,t+.03);
+      g.gain.linearRampToValueAtTime(0,t+.24);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(t); o.stop(t+.26);
+    });
+  }catch(e){}
+}
+function confetti(big){
+  const canvas=document.getElementById('confetti'),ctx=canvas.getContext('2d');
+  canvas.width=innerWidth; canvas.height=innerHeight;
+  const colors=['#EF476F','#FFB703','#2A9D8F','#219EBC','#7B5EA7','#FB8500','#8ECAE6'];
+  const parts=Array.from({length:big?110:60},()=>({
+    x:Math.random()*canvas.width,y:-20-Math.random()*canvas.height*.3,
+    vy:2+Math.random()*3.5,vx:(Math.random()-.5)*2,
+    s:7+Math.random()*10,c:colors[Math.floor(Math.random()*colors.length)],
+    circle:Math.random()<.5
+  }));
+  const start=performance.now(),dur=big?2200:1100;
+  (function frame(now){
+    const p=(now-start)/dur;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    if(p>=1) return;
+    parts.forEach(pt=>{
+      pt.y+=pt.vy; pt.x+=pt.vx+Math.sin(now/140+pt.s)*.6;
+      ctx.globalAlpha=Math.max(0,1-p*p); ctx.fillStyle=pt.c;
+      if(pt.circle){ ctx.beginPath(); ctx.arc(pt.x,pt.y,pt.s/2,0,7); ctx.fill(); }
+      else ctx.fillRect(pt.x,pt.y,pt.s,pt.s*.6);
+    });
+    requestAnimationFrame(frame);
+  })(start);
+}
+renderHome();
+</script>
+</body>
+</html>

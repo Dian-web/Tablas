@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Bundle
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -39,6 +40,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +67,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
@@ -72,7 +79,8 @@ import kotlin.random.Random
 // ¡A Multiplicar! — app de tablas para un niño de 7 años.
 // Idea central: entender la lógica, no solo memorizar.
 //   a × b  =  a sumado b veces  =  a + a + ... (b veces)
-// Sin anuncios, sin compras, sin internet, sin cuentas. Todo local.
+// Sin anuncios, sin compras y sin cuentas. La voz de Dian (API de Gemini)
+// es opcional: sin llave o sin internet, la app funciona igual en local.
 // ---------------------------------------------------------------------------
 
 private val Ink = Color(0xFF023047)
@@ -171,6 +179,113 @@ private class Progress(context: Context) {
 
     fun totalStars(): Int =
         (2..10).sumOf { bestStars(it) } + bestStars(null)
+
+    // Llave de Gemini: la pega un adulto en Ajustes y vive solo en el
+    // teléfono. Nunca va escrita en el código ni en el repo.
+    var geminiApiKey: String
+        get() = prefs.getString("gemini_api_key", "") ?: ""
+        set(value) = prefs.edit().putString("gemini_api_key", value.trim()).apply()
+
+    var voiceEnabled: Boolean
+        get() = prefs.getBoolean("voice_enabled", true)
+        set(value) = prefs.edit().putBoolean("voice_enabled", value).apply()
+}
+
+// --------------------------- Voz de Dian (Gemini) --------------------------
+// Frases cortas en momentos clave. Las frases se cachean en memoria para
+// cuidar la cuota gratuita: cada frase distinta se pide una sola vez por
+// sesión. Sin llave, sin internet o con cuota agotada, no pasa nada: la
+// app sigue con sus sonidos y el globo de texto, sin errores para el niño.
+
+private object DianVoice {
+    private val cache = HashMap<String, ByteArray>()
+    @Volatile private var speaking = false
+
+    fun speak(progress: Progress, phrase: String) {
+        if (!progress.voiceEnabled) return
+        val key = progress.geminiApiKey
+        if (key.isBlank() || speaking) return
+        speaking = true
+        Thread {
+            try {
+                val pcm = synchronized(cache) { cache[phrase] }
+                    ?: fetchPcm(key, phrase)?.also { synchronized(cache) { cache[phrase] = it } }
+                if (pcm != null) playPcm(pcm)
+            } catch (_: Exception) {
+                // Respaldo silencioso: sonidos y globo siguen como siempre.
+            } finally {
+                speaking = false
+            }
+        }.start()
+    }
+
+    private fun fetchPcm(apiKey: String, phrase: String): ByteArray? {
+        val prompt = "Di con voz alegre y cálida de maestro para un niño de 7 años, " +
+            "en español de México, solo esta frase: $phrase"
+        val body = JSONObject().apply {
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+            }))
+            put("generationConfig", JSONObject().apply {
+                put("responseModalities", JSONArray().put("AUDIO"))
+                put("speechConfig", JSONObject().apply {
+                    put("voiceConfig", JSONObject().apply {
+                        put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Puck"))
+                    })
+                })
+            })
+        }
+        val url = URL(
+            "https://generativelanguage.googleapis.com/v1beta/models/" +
+                "gemini-2.5-flash-preview-tts:generateContent"
+        )
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 8000
+            readTimeout = 20000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        if (conn.responseCode !in 200..299) return null
+        val json = JSONObject(conn.inputStream.bufferedReader().readText())
+        val data = json.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?.optJSONObject(0)
+            ?.optJSONObject("inlineData")
+            ?.optString("data")
+            .orEmpty()
+        if (data.isEmpty()) return null
+        return Base64.decode(data, Base64.DEFAULT)
+    }
+
+    // Gemini devuelve PCM crudo: 24 kHz, mono, 16 bits.
+    private fun playPcm(pcm: ByteArray) {
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(24000)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(pcm.size.coerceAtLeast(4096))
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        track.write(pcm, 0, pcm.size)
+        track.play()
+        Thread.sleep(pcm.size * 1000L / (24000 * 2) + 120)
+        track.release()
+    }
 }
 
 // ------------------------------ Pantallas ----------------------------------
@@ -178,6 +293,7 @@ private class Progress(context: Context) {
 private sealed interface Screen {
     data object Home : Screen
     data object QueEs : Screen
+    data object Ajustes : Screen
     data class Aprender(val table: Int) : Screen
     data class Practicar(val table: Int?) : Screen
     data class Resultado(val table: Int?, val correct: Int, val total: Int) : Screen
@@ -215,15 +331,18 @@ private fun TablasApp() {
                     refreshKey = homeRefresh,
                     onQueEs = { screen = Screen.QueEs },
                     onTable = { screen = Screen.Aprender(it) },
-                    onReto = { screen = Screen.Practicar(null) }
+                    onReto = { screen = Screen.Practicar(null) },
+                    onAjustes = { screen = Screen.Ajustes }
                 )
-                Screen.QueEs -> QueEsScreen(onBack = { screen = Screen.Home })
+                Screen.QueEs -> QueEsScreen(progress = progress, onBack = { screen = Screen.Home })
+                Screen.Ajustes -> AjustesScreen(progress = progress, onBack = { screen = Screen.Home })
                 is Screen.Aprender -> AprenderScreen(
                     table = s.table,
                     onBack = { screen = Screen.Home },
                     onPracticar = { screen = Screen.Practicar(s.table) }
                 )
                 is Screen.Practicar -> PracticarScreen(
+                    progress = progress,
                     table = s.table,
                     onBack = { screen = Screen.Home },
                     onFinish = { correct, total ->
@@ -423,9 +542,13 @@ private fun HomeScreen(
     refreshKey: Int,
     onQueEs: () -> Unit,
     onTable: (Int) -> Unit,
-    onReto: () -> Unit
+    onReto: () -> Unit,
+    onAjustes: () -> Unit
 ) {
     val totalStars = remember(refreshKey) { progress.totalStars() }
+    LaunchedEffect(Unit) {
+        DianVoice.speak(progress, "¡Hola! Soy Dian. ¿Jugamos a multiplicar?")
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -433,7 +556,28 @@ private fun HomeScreen(
             .padding(horizontal = 22.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("¡A Multiplicar!", fontSize = 44.sp, fontWeight = FontWeight.Black, color = Ink)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Spacer(Modifier.width(44.dp))
+            Text("¡A Multiplicar!", fontSize = 44.sp, fontWeight = FontWeight.Black, color = Ink)
+            // Engrane discreto: ajustes solo para adultos (voz de Dian).
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.6f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { Sounds.tap(); onAjustes() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("⚙️", fontSize = 20.sp)
+            }
+        }
         Text(
             "⭐ $totalStars estrellitas",
             fontSize = 22.sp,
@@ -444,7 +588,7 @@ private fun HomeScreen(
         Mascot(
             imageRes = R.drawable.dian_saludando_feliz,
             message = "¡Hola! Soy Dian. ¿Jugamos a multiplicar? 🎮",
-            imageHeight = 170
+            imageHeight = 200
         )
         Spacer(Modifier.height(16.dp))
 
@@ -518,7 +662,10 @@ private fun HomeScreen(
 // ------------------------- ¿Qué es multiplicar? ----------------------------
 
 @Composable
-private fun QueEsScreen(onBack: () -> Unit) {
+private fun QueEsScreen(progress: Progress, onBack: () -> Unit) {
+    LaunchedEffect(Unit) {
+        DianVoice.speak(progress, "Te enseño mi truco para multiplicar.")
+    }
     var a by remember { mutableIntStateOf(3) }
     var b by remember { mutableIntStateOf(4) }
 
@@ -800,7 +947,7 @@ private val MascotEncourage = listOf(
 )
 
 @Composable
-private fun Mascot(imageRes: Int, message: String, modifier: Modifier = Modifier, imageHeight: Int = 150) {
+private fun Mascot(imageRes: Int, message: String, modifier: Modifier = Modifier, imageHeight: Int = 175) {
     val transition = rememberInfiniteTransition(label = "mascot")
     val bounce by transition.animateFloat(
         initialValue = 0f,
@@ -840,6 +987,7 @@ private fun Mascot(imageRes: Int, message: String, modifier: Modifier = Modifier
 
 @Composable
 private fun PracticarScreen(
+    progress: Progress,
     table: Int?,
     onBack: () -> Unit,
     onFinish: (correct: Int, total: Int) -> Unit
@@ -859,6 +1007,22 @@ private fun PracticarScreen(
     val options = remember(sessionId, index) { makeOptions(a, b) }
     val answered = selected != -1
     val wasCorrect = answered && selected == answer
+
+    // Voz solo en momentos clave, con frases cortas que se cachean.
+    LaunchedEffect(index, answered) {
+        if (answered) {
+            DianVoice.speak(
+                progress,
+                if (wasCorrect) listOf("¡Esooo!", "¡Muy bien, campeón!", "¡Lo lograste!")[index % 3]
+                else listOf("¡Casi! Mira los puntitos.", "No pasa nada, ¡a la otra!", "¡Tú puedes!")[index % 3]
+            )
+        }
+    }
+    LaunchedEffect(showGroups) {
+        if (showGroups && !answered) {
+            DianVoice.speak(progress, "Cuenta los puntitos, ¡tú puedes!")
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -1066,6 +1230,14 @@ private fun ResultadoScreen(
     LaunchedEffect(Unit) {
         progress.saveStars(table, stars)
         Sounds.fanfare()
+        DianVoice.speak(
+            progress,
+            when (stars) {
+                3 -> "¡Increíble! ¡Medalla de oro!"
+                2 -> "¡Muy bien! ¡Medalla de plata!"
+                else -> "¡Buen trabajo! ¡Medalla de bronce!"
+            }
+        )
     }
     val pop = remember { Animatable(0.4f) }
     LaunchedEffect(Unit) {
@@ -1085,7 +1257,7 @@ private fun ResultadoScreen(
                 painter = painterResource(R.drawable.dian_saludando_encanto),
                 contentDescription = "Dian celebrando",
                 modifier = Modifier
-                    .height(230.dp)
+                    .height(270.dp)
                     .scale(pop.value)
             )
             Spacer(Modifier.height(8.dp))
@@ -1141,6 +1313,138 @@ private fun ResultadoScreen(
             ) { Sounds.tap(); onHome() }
         }
         Confetti(trigger = 1, modifier = Modifier.fillMaxSize(), big = true)
+    }
+}
+
+// --------------------------- Ajustes (adultos) -----------------------------
+
+@Composable
+private fun AjustesScreen(progress: Progress, onBack: () -> Unit) {
+    var keyText by remember { mutableStateOf(progress.geminiApiKey) }
+    var voiceOn by remember { mutableStateOf(progress.voiceEnabled) }
+    var status by remember { mutableStateOf("") }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BackButton(onBack)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "⚙️ Ajustes",
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Black,
+                color = Ink
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Mascot(
+            imageRes = R.drawable.dian_pensando_analitica,
+            message = "Aquí un adulto puede darme voz 🔊"
+        )
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "Voz de Dian con Gemini (opcional)",
+            fontSize = 23.sp,
+            fontWeight = FontWeight.Black,
+            color = Ink,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Pega aquí tu llave gratuita de Google AI Studio. " +
+                "Se guarda solo en este teléfono. Sin llave o sin internet, " +
+                "la app funciona igual con sonidos y globos de texto.",
+            fontSize = 17.sp,
+            color = Ink.copy(alpha = 0.75f),
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(
+            value = keyText,
+            onValueChange = { keyText = it },
+            label = { Text("Llave de Gemini") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "Voz activada",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Black,
+                color = Ink
+            )
+            Switch(
+                checked = voiceOn,
+                onCheckedChange = {
+                    voiceOn = it
+                    progress.voiceEnabled = it
+                }
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        BigButton(
+            text = "💾 Guardar llave",
+            color = Green,
+            modifier = Modifier.fillMaxWidth(),
+            fontSize = 23
+        ) {
+            progress.geminiApiKey = keyText
+            status = if (keyText.isBlank()) {
+                "Sin llave: Dian sigue con sonidos y globos 🙂"
+            } else {
+                "Llave guardada en este teléfono ✅"
+            }
+            Sounds.tap()
+        }
+        Spacer(Modifier.height(12.dp))
+        BigButton(
+            text = "🔊 Probar la voz",
+            color = Blue,
+            modifier = Modifier.fillMaxWidth(),
+            fontSize = 23
+        ) {
+            progress.geminiApiKey = keyText
+            if (keyText.isBlank()) {
+                status = "Primero pega tu llave de Gemini 🙂"
+            } else {
+                status = "Probando… si no suena, revisa internet o la llave."
+                DianVoice.speak(progress, "¡Hola! Soy Dian, y ya tengo voz.")
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        BigButton(
+            text = "🗑️ Borrar llave",
+            color = RedSoft,
+            modifier = Modifier.fillMaxWidth(),
+            fontSize = 21
+        ) {
+            keyText = ""
+            progress.geminiApiKey = ""
+            status = "Llave borrada de este teléfono."
+            Sounds.tap()
+        }
+        if (status.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                status,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = Ink,
+                textAlign = TextAlign.Center
+            )
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
