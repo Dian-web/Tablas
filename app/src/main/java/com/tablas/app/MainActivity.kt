@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -70,8 +71,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
@@ -113,19 +116,85 @@ private data class Lugar(
     val nombre: String,
     val emoji: String,
     val mision: String,
-    val fondo: Int
+    val fondo: Int,
+    val fondoBlur: Int,
+    val lore: String,
+    val tono: String
 )
 
 private val Lugares = listOf(
-    Lugar(2, "Bosque de los Dúos", "🌲", "Enciende las luciérnagas contando de 2 en 2.", R.drawable.escena_bosque),
-    Lugar(3, "Aldea de las Tres Casas", "🏡", "Ayuda en el mercadito sumando de 3 en 3.", R.drawable.escena_aldea),
-    Lugar(4, "Puente de las Cuatro Torres", "🏰", "Cruza el puente contando las torres de 4 en 4.", R.drawable.escena_puente),
-    Lugar(5, "Playa de las Cinco Estrellas", "⭐", "Junta estrellas de mar de 5 en 5.", R.drawable.escena_playa),
-    Lugar(6, "Montaña de los Seis Picos", "🏔️", "Sube en teleférico sumando de 6 en 6.", R.drawable.escena_montana),
-    Lugar(7, "Desierto de las Siete Dunas", "🏜️", "Encuentra el oasis contando de 7 en 7.", R.drawable.escena_desierto),
-    Lugar(8, "Ciudad de las Ocho Luces", "🌃", "Enciende las luces de la ciudad de 8 en 8.", R.drawable.escena_ciudad),
-    Lugar(9, "Volcán de los Nueve Ríos", "🌋", "Junta cristales brillantes de 9 en 9.", R.drawable.escena_volcan),
-    Lugar(10, "Reino del Diez", "👑", "¡El jefe final! Todas las tablas revueltas.", R.drawable.escena_reino)
+    Lugar(
+        2, "Bosque de los Dúos", "🌲",
+        "Enciende las luciérnagas contando de 2 en 2.",
+        R.drawable.escena_bosque, R.drawable.escena_bosque_blur,
+        "Shhh… en el Bosque de los Dúos las luciérnagas vuelan de dos en dos. " +
+            "Si cuentas bien, ¡encenderán la primera chispa!",
+        "misterioso y susurrante, como contando un secreto mágico"
+    ),
+    Lugar(
+        3, "Aldea de las Tres Casas", "🏡",
+        "Ayuda en el mercadito sumando de 3 en 3.",
+        R.drawable.escena_aldea, R.drawable.escena_aldea_blur,
+        "¡Bienvenido a la Aldea de las Tres Casas! En el mercadito todo se vende " +
+            "de tres en tres. Ayúdame a contar, campeón.",
+        "cálido y alegre, como un vecino amable del mercado"
+    ),
+    Lugar(
+        4, "Puente de las Cuatro Torres", "🏰",
+        "Cruza el puente contando las torres de 4 en 4.",
+        R.drawable.escena_puente, R.drawable.escena_puente_blur,
+        "Este puente lleva al castillo, y sus torres se cuentan de cuatro en cuatro. " +
+            "¡Crucemos con valentía, campeón!",
+        "valiente y aventurero, como un caballero amable"
+    ),
+    Lugar(
+        5, "Playa de las Cinco Estrellas", "⭐",
+        "Junta estrellas de mar de 5 en 5.",
+        R.drawable.escena_playa, R.drawable.escena_playa_blur,
+        "¡Qué bonita playa! Las estrellas de mar llegan de cinco en cinco con las olas. " +
+            "Vamos a juntarlas todas.",
+        "alegre y soleado, relajado como un día de playa"
+    ),
+    Lugar(
+        6, "Montaña de los Seis Picos", "🏔️",
+        "Sube en teleférico sumando de 6 en 6.",
+        R.drawable.escena_montana, R.drawable.escena_montana_blur,
+        "¡Brrr, qué frío en la Montaña de los Seis Picos! El teleférico sube contando " +
+            "de seis en seis. ¡Agárrate fuerte!",
+        "fresco y aventurero, con mucha emoción"
+    ),
+    Lugar(
+        7, "Desierto de las Siete Dunas", "🏜️",
+        "Encuentra el oasis contando de 7 en 7.",
+        R.drawable.escena_desierto, R.drawable.escena_desierto_blur,
+        "En el Desierto de las Siete Dunas hay un oasis escondido. " +
+            "Las dunas se cuentan de siete en siete… ¿lo encontraremos?",
+        "tranquilo y mágico, como contando un cuento del desierto"
+    ),
+    Lugar(
+        8, "Ciudad de las Ocho Luces", "🌃",
+        "Enciende las luces de la ciudad de 8 en 8.",
+        R.drawable.escena_ciudad, R.drawable.escena_ciudad_blur,
+        "¡Mira la Ciudad de las Ocho Luces! Cuando cae la noche, las luces se encienden " +
+            "de ocho en ocho. ¡A iluminarla, campeón!",
+        "emocionante y con energía, como una noche de fiesta en la ciudad"
+    ),
+    Lugar(
+        9, "Volcán de los Nueve Ríos", "🌋",
+        "Junta cristales brillantes de 9 en 9.",
+        R.drawable.escena_volcan, R.drawable.escena_volcan_blur,
+        "El Volcán de los Nueve Ríos guarda cristales que brillan de nueve en nueve. " +
+            "No da miedo, campeón: ¡es una aventura!",
+        "épico y valiente, emocionante pero sin dar miedo"
+    ),
+    Lugar(
+        10, "Reino del Diez", "👑",
+        "¡El jefe final! Todas las tablas revueltas.",
+        R.drawable.escena_reino, R.drawable.escena_reino_blur,
+        "¡Llegamos al Reino del Diez, el lugar más majestuoso de todos! " +
+            "Aquí te espera el jefe final con todas las tablas revueltas.",
+        "majestuoso y épico, como un heraldo real anunciando a un héroe"
+    )
 )
 
 private fun lugarDe(table: Int): Lugar = Lugares.first { it.table == table }
@@ -235,36 +304,144 @@ private class Progress(context: Context) {
 }
 
 // --------------------------- Voz de Dian (Gemini) --------------------------
-// Frases cortas en momentos clave. Las frases se cachean en memoria para
-// cuidar la cuota gratuita: cada frase distinta se pide una sola vez por
-// sesión. Sin llave, sin internet o con cuota agotada, no pasa nada: la
-// app sigue con sus sonidos y el globo de texto, sin errores para el niño.
+// Frases cortas en momentos clave, con tono emotivo según el lugar.
+// Para que Dian empiece a hablar casi al instante:
+//   * las frases del momento siguiente se precargan mientras el niño juega,
+//   * el audio se cachea en memoria Y en disco (entre sesiones suena ya),
+//   * la cola nunca descarta el diálogo nuevo: espera su turno cortito.
+// Sin llave, sin internet o con cuota agotada, no pasa nada: la app sigue
+// con sus sonidos y el globo de texto, sin errores para el niño.
 
 private object DianVoice {
-    private val cache = HashMap<String, ByteArray>()
-    @Volatile private var speaking = false
+    data class Line(val phrase: String, val tone: String = "alegre y cálido")
 
-    fun speak(progress: Progress, phrase: String) {
-        if (!progress.voiceEnabled) return
+    private val memCache = HashMap<String, ByteArray>()
+    private val queue = ArrayDeque<Line>()
+    private val inFlight = HashSet<String>()
+    @Volatile private var workerRunning = false
+    @Volatile private var appContext: Context? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private fun cacheKey(line: Line): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("${line.tone}|${line.phrase}".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun speak(progress: Progress, phrase: String, tone: String = "alegre y cálido") {
+        if (!progress.voiceEnabled || progress.geminiApiKey.isBlank()) return
+        val line = Line(phrase, tone)
+        synchronized(queue) {
+            if (queue.any { it.phrase == phrase }) return
+            queue.addLast(line)
+            // Cola cortita: si algo se acumula, se va lo más viejo.
+            while (queue.size > 2) queue.removeFirst()
+            startWorkerLocked(progress)
+        }
+    }
+
+    /** Precarga frases en segundo plano para que suenen al instante. */
+    fun preload(progress: Progress, lines: List<Line>) {
+        if (!progress.voiceEnabled || progress.geminiApiKey.isBlank()) return
         val key = progress.geminiApiKey
-        if (key.isBlank() || speaking) return
-        speaking = true
         Thread {
-            try {
-                val pcm = synchronized(cache) { cache[phrase] }
-                    ?: fetchPcm(key, phrase)?.also { synchronized(cache) { cache[phrase] = it } }
-                if (pcm != null) playPcm(pcm)
-            } catch (_: Exception) {
-                // Respaldo silencioso: sonidos y globo siguen como siempre.
-            } finally {
-                speaking = false
+            for (line in lines) {
+                try {
+                    loadOrFetch(key, line)
+                } catch (_: Exception) {
+                    // Precargar es un extra: si falla, se pide al hablar.
+                }
             }
         }.start()
     }
 
-    private fun fetchPcm(apiKey: String, phrase: String): ByteArray? {
-        val prompt = "Di con voz alegre y cálida de maestro para un niño de 7 años, " +
-            "en español de México, solo esta frase: $phrase"
+    private fun startWorkerLocked(progress: Progress) {
+        if (workerRunning) return
+        workerRunning = true
+        val key = progress.geminiApiKey
+        Thread {
+            while (true) {
+                val line = synchronized(queue) {
+                    if (queue.isEmpty()) {
+                        workerRunning = false
+                        null
+                    } else {
+                        queue.removeFirst()
+                    }
+                } ?: break
+                try {
+                    val pcm = loadOrFetch(key, line)
+                    if (pcm != null) playPcm(pcm)
+                } catch (_: Exception) {
+                    // Respaldo silencioso: sonidos y globo siguen como siempre.
+                }
+            }
+        }.start()
+    }
+
+    private fun loadOrFetch(apiKey: String, line: Line): ByteArray? {
+        val id = cacheKey(line)
+        synchronized(memCache) { memCache[id]?.let { return it } }
+        readDisk(id)?.let { pcm ->
+            synchronized(memCache) { memCache[id] = pcm }
+            return pcm
+        }
+        val alreadyComing = synchronized(inFlight) {
+            if (id in inFlight) true else { inFlight.add(id); false }
+        }
+        if (alreadyComing) {
+            // Ya viene en camino (precarga): esperar sin bloquear y usar la caché.
+            var waited = 0
+            while (synchronized(inFlight) { id in inFlight } && waited < 15000) {
+                Thread.sleep(120)
+                waited += 120
+            }
+            synchronized(memCache) { memCache[id]?.let { return it } }
+            return readDisk(id)
+        }
+        try {
+            val pcm = fetchPcm(apiKey, line) ?: return null
+            synchronized(memCache) { memCache[id] = pcm }
+            writeDisk(id, pcm)
+            return pcm
+        } finally {
+            synchronized(inFlight) { inFlight.remove(id) }
+        }
+    }
+
+    private fun cacheDir(): File? {
+        val ctx = appContext ?: return null
+        return File(ctx.cacheDir, "voz-dian").apply { mkdirs() }
+    }
+
+    private fun readDisk(id: String): ByteArray? = try {
+        val file = cacheDir()?.let { File(it, "$id.pcm") }
+        if (file != null && file.exists() && file.length() > 0) file.readBytes() else null
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun writeDisk(id: String, pcm: ByteArray) {
+        try {
+            val dir = cacheDir() ?: return
+            File(dir, "$id.pcm").writeBytes(pcm)
+            // Tope amable: se quedan las ~120 frases más recientes.
+            val files = dir.listFiles()?.sortedBy { it.lastModified() } ?: return
+            if (files.size > 120) {
+                files.take(files.size - 120).forEach { it.delete() }
+            }
+        } catch (_: Exception) {
+            // Sin caché en disco la voz igual funciona.
+        }
+    }
+
+    private fun fetchPcm(apiKey: String, line: Line): ByteArray? {
+        val prompt = "Di con voz de maestro para un niño de 7 años, en español de México, " +
+            "con tono ${line.tone}, a ritmo vivo y ágil, un poco rápido pero muy claro, " +
+            "solo esta frase: ${line.phrase}"
         val body = JSONObject().apply {
             put("contents", JSONArray().put(JSONObject().apply {
                 put("parts", JSONArray().put(JSONObject().put("text", prompt)))
@@ -305,7 +482,8 @@ private object DianVoice {
         return Base64.decode(data, Base64.DEFAULT)
     }
 
-    // Gemini devuelve PCM crudo: 24 kHz, mono, 16 bits.
+    // Gemini devuelve PCM crudo: 24 kHz, mono, 16 bits. Se reproduce un
+    // pelito más rápido (×1.07) para que no se oiga lento, sin apurarlo.
     private fun playPcm(pcm: ByteArray) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(
@@ -325,8 +503,9 @@ private object DianVoice {
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
         track.write(pcm, 0, pcm.size)
+        track.playbackRate = 25700
         track.play()
-        Thread.sleep(pcm.size * 1000L / (24000 * 2) + 120)
+        Thread.sleep((pcm.size * 1000L / (24000 * 2) * 100 / 107) + 120)
         track.release()
     }
 }
@@ -360,6 +539,7 @@ class MainActivity : ComponentActivity() {
 private fun TablasApp() {
     val context = LocalContext.current
     val progress = remember { Progress(context) }
+    remember { DianVoice.init(context) }
     var screen by remember { mutableStateOf<Screen>(Screen.Inicio) }
     var homeRefresh by remember { mutableIntStateOf(0) }
 
@@ -406,6 +586,7 @@ private fun TablasApp() {
                 Screen.QueEs -> QueEsScreen(progress = progress, onBack = { screen = Screen.Inicio })
                 Screen.Ajustes -> AjustesScreen(progress = progress, onBack = { screen = Screen.Inicio })
                 is Screen.Aprender -> AprenderScreen(
+                    progress = progress,
                     table = s.table,
                     onBack = { screen = Screen.Mapa },
                     onPracticar = { screen = Screen.Practicar(s.table) },
@@ -516,16 +697,18 @@ private fun BigButton(
 private fun BackButton(onBack: () -> Unit) {
     Box(
         Modifier
-            .size(56.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.85f))
+            .height(54.dp)
+            .clip(RoundedCornerShape(27.dp))
+            .background(Color.White.copy(alpha = 0.92f))
+            .border(2.5.dp, Amber, RoundedCornerShape(27.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
-            ) { Sounds.tap(); onBack() },
+            ) { Sounds.tap(); onBack() }
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text("⬅️", fontSize = 26.sp)
+        Text("⬅️ Atrás", fontSize = 20.sp, fontWeight = FontWeight.Black, color = Ink)
     }
 }
 
@@ -548,17 +731,18 @@ private fun GruposVisual(
     b: Int,
     color: Color,
     modifier: Modifier = Modifier,
-    showCount: Boolean = true
+    showCount: Boolean = true,
+    fondoBlur: Int? = null
 ) {
     val dot = when {
         maxOf(a, b) <= 5 -> 26.dp
         maxOf(a, b) <= 7 -> 21.dp
         else -> 16.dp
     }
+    Cristal(modifier = modifier, fondoBlur = fondoBlur, shape = RoundedCornerShape(24.dp)) {
     Column(
-        modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color.White.copy(alpha = 0.75f))
+        Modifier
+            .fillMaxWidth()
             .padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -599,12 +783,84 @@ private fun GruposVisual(
             )
         }
     }
+    }
 }
 
 /** "3 + 3 + 3 + 3" para 3 × 4 (el a repetido b veces). */
 private fun sumaRepetida(a: Int, b: Int): String =
     if (b <= 6) List(b) { a.toString() }.joinToString(" + ")
     else "$a + $a + $a + … + $a"
+
+
+/**
+ * Panel de cristal borroso: fondo desenfocado precalculado del escenario,
+ * velo blanco para leer perfecto, brillo diagonal y borde especular.
+ */
+@Composable
+private fun Cristal(
+    modifier: Modifier = Modifier,
+    fondoBlur: Int? = null,
+    shape: Shape = RoundedCornerShape(26.dp),
+    content: @Composable () -> Unit
+) {
+    Box(modifier.clip(shape)) {
+        if (fondoBlur != null) {
+            Image(
+                painter = painterResource(fondoBlur),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+        // Velo lechoso: el fondo se intuye borroso, el texto se lee perfecto.
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.66f),
+                            Color.White.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.56f)
+                        )
+                    )
+                )
+        )
+        // Brillo diagonal de cristal.
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.38f),
+                            Color.White.copy(alpha = 0.0f),
+                            Color.White.copy(alpha = 0.14f)
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(600f, 600f)
+                    )
+                )
+        )
+        // Borde especular: luz arriba, sombra suave abajo.
+        Box(
+            Modifier
+                .matchParentSize()
+                .border(
+                    1.5.dp,
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.95f),
+                            Color.White.copy(alpha = 0.25f),
+                            Color.White.copy(alpha = 0.55f)
+                        )
+                    ),
+                    shape
+                )
+        )
+        content()
+    }
+}
 
 // --------------------------- Fondo de escenario ----------------------------
 
@@ -635,20 +891,22 @@ private fun FondoEscena(fondo: Int, velo: Float = 0.30f) {
 }
 
 @Composable
-private fun TarjetaTitulo(texto: String, fontSize: Int = 42) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(28.dp))
-            .background(Color.White.copy(alpha = 0.88f))
-            .border(3.dp, Amber, RoundedCornerShape(28.dp))
-            .padding(horizontal = 22.dp, vertical = 10.dp)
-    ) {
+private fun TarjetaTitulo(
+    texto: String,
+    fontSize: Int = 42,
+    fondoBlur: Int? = null,
+    modifier: Modifier = Modifier
+) {
+    Cristal(modifier = modifier, fondoBlur = fondoBlur, shape = RoundedCornerShape(28.dp)) {
         Text(
             texto,
             fontSize = fontSize.sp,
             fontWeight = FontWeight.Black,
             color = Ink,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 10.dp)
         )
     }
 }
@@ -668,14 +926,27 @@ private fun InicioScreen(
     val chispas = remember(refreshKey) { progress.totalChispas() }
     LaunchedEffect(Unit) {
         DianVoice.speak(progress, "¡Hola! Soy Dian. ¿Jugamos a multiplicar?")
+        // Precarga lo que sigue para que Dian hable al instante.
+        DianVoice.preload(
+            progress,
+            listOf(
+                DianVoice.Line(
+                    "Soy el guardián de la Multiplicación en el Reino de los Números.",
+                    "alegre y orgulloso"
+                ),
+                DianVoice.Line(
+                    "Elige un lugar del reino, campeón. ¿Por dónde empezamos?",
+                    "alegre y curioso"
+                )
+            )
+        )
     }
     Box(Modifier.fillMaxSize()) {
-        FondoEscena(R.drawable.escena_reino, velo = 0.18f)
+        FondoEscena(R.drawable.escena_reino, velo = 0.10f)
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 18.dp),
+                .padding(horizontal = 22.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -684,7 +955,13 @@ private fun InicioScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Spacer(Modifier.width(64.dp))
-                TarjetaTitulo("¡A Multiplicar!", fontSize = 38)
+                TarjetaTitulo(
+                    "¡A Multiplicar!",
+                    fontSize = 32,
+                    fondoBlur = R.drawable.escena_reino_blur,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(10.dp))
                 // Engrane grande y visible: ajustes para adultos (voz).
                 Box(
                     Modifier
@@ -702,55 +979,56 @@ private fun InicioScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color.White.copy(alpha = 0.88f))
-                    .padding(horizontal = 16.dp, vertical = 7.dp)
-            ) {
+            Cristal(fondoBlur = R.drawable.escena_reino_blur, shape = RoundedCornerShape(22.dp)) {
                 Text(
                     "⭐ $totalStars estrellitas   ✨ $chispas de 9 chispas",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Black,
-                    color = Orange
+                    color = Orange,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                 )
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.weight(1f))
             Mascot(
                 imageRes = R.drawable.dian_saludando_feliz,
                 message = "¡Hola! Soy Dian, el guardián de la Multiplicación ✨",
-                imageHeight = 215
+                imageHeight = 200,
+                fondoBlur = R.drawable.escena_reino_blur
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.weight(1f))
+            // Un solo botón principal, gigante y al alcance del pulgar.
             BigButton(
                 text = "▶️ ¡JUGAR!",
                 color = Green,
                 modifier = Modifier.fillMaxWidth(),
-                fontSize = 36
+                fontSize = 38
             ) { Sounds.tap(); onJugar() }
-            Spacer(Modifier.height(14.dp))
-            BigButton(
-                text = "🔑 El secreto de Dian",
-                color = Purple,
-                modifier = Modifier.fillMaxWidth(),
-                fontSize = 24
-            ) { Sounds.tap(); onQueEs() }
             Spacer(Modifier.height(12.dp))
-            BigButton(
-                text = "🚀 ¡Reto mezclado!",
-                color = Pink,
-                modifier = Modifier.fillMaxWidth(),
-                fontSize = 24
-            ) { Sounds.tap(); onReto() }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                BigButton(
+                    text = "🔑 El secreto",
+                    color = Purple,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 21
+                ) { Sounds.tap(); onQueEs() }
+                BigButton(
+                    text = "🚀 Reto mezclado",
+                    color = Pink,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 21
+                ) { Sounds.tap(); onReto() }
+            }
             Spacer(Modifier.height(12.dp))
             // Ajustes también como botón con texto, imposible de perder.
             BigButton(
                 text = "⚙️ Ajustes (voz de Dian)",
                 color = Blue,
                 modifier = Modifier.fillMaxWidth(),
-                fontSize = 22
+                fontSize = 20
             ) { Sounds.tap(); onAjustes() }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -777,12 +1055,23 @@ private fun IntroScreen(progress: Progress, onTerminar: () -> Unit) {
             "Viaja conmigo, resuelve las tablas de cada lugar y enciende todas las chispas."
         )
     )
+    val tonos = listOf(
+        "alegre y orgulloso",
+        "sorprendido y un poco preocupado, sin dar miedo",
+        "valiente y animoso, invitando a la aventura"
+    )
     val (imagen, titulo, texto) = pasos[paso]
     LaunchedEffect(paso) {
-        DianVoice.speak(progress, texto)
+        DianVoice.speak(progress, texto, tonos[paso])
+        if (paso < pasos.lastIndex) {
+            DianVoice.preload(
+                progress,
+                listOf(DianVoice.Line(pasos[paso + 1].third, tonos[paso + 1]))
+            )
+        }
     }
     Box(Modifier.fillMaxSize()) {
-        FondoEscena(R.drawable.escena_bosque, velo = 0.22f)
+        FondoEscena(R.drawable.escena_bosque, velo = 0.12f)
         Column(
             Modifier
                 .fillMaxSize()
@@ -790,22 +1079,22 @@ private fun IntroScreen(progress: Progress, onTerminar: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Mascot(imageRes = imagen, message = titulo, imageHeight = 230)
+            Mascot(imageRes = imagen, message = titulo, imageHeight = 220, fondoBlur = R.drawable.escena_bosque_blur)
             Spacer(Modifier.height(20.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(Color.White.copy(alpha = 0.92f))
-                    .border(3.dp, Amber, RoundedCornerShape(26.dp))
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
+            Cristal(
+                modifier = Modifier.fillMaxWidth(),
+                fondoBlur = R.drawable.escena_bosque_blur,
+                shape = RoundedCornerShape(26.dp)
             ) {
                 Text(
                     texto,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = Ink,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
                 )
             }
             Spacer(Modifier.height(18.dp))
@@ -839,8 +1128,16 @@ private fun MapaScreen(
     onReto: () -> Unit
 ) {
     val chispas = remember(refreshKey) { progress.totalChispas() }
+    LaunchedEffect(Unit) {
+        DianVoice.speak(
+            progress,
+            if (chispas >= 9) "¡El reino está encendido, campeón! ¡Lo lograste!"
+            else "Elige un lugar del reino, campeón. ¿Por dónde empezamos?",
+            "alegre y curioso"
+        )
+    }
     Box(Modifier.fillMaxSize()) {
-        FondoEscena(R.drawable.escena_puente, velo = 0.35f)
+        FondoEscena(R.drawable.escena_puente, velo = 0.18f)
         Column(
             Modifier
                 .fillMaxSize()
@@ -851,21 +1148,22 @@ private fun MapaScreen(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(onBack)
                 Spacer(Modifier.width(12.dp))
-                TarjetaTitulo("🗺️ Mapa del Reino", fontSize = 30)
+                TarjetaTitulo(
+                    "🗺️ Mapa del Reino",
+                    fontSize = 27,
+                    fondoBlur = R.drawable.escena_puente_blur,
+                    modifier = Modifier.weight(1f)
+                )
             }
             Spacer(Modifier.height(10.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color.White.copy(alpha = 0.9f))
-                    .padding(horizontal = 16.dp, vertical = 7.dp)
-            ) {
+            Cristal(fondoBlur = R.drawable.escena_puente_blur, shape = RoundedCornerShape(22.dp)) {
                 Text(
                     if (chispas >= 9) "✨ ¡Reino encendido! ¡Lo lograste! 🎉"
                     else "✨ Chispas encendidas: $chispas de 9",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Black,
-                    color = Orange
+                    color = Orange,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                 )
             }
             Spacer(Modifier.height(14.dp))
@@ -891,13 +1189,21 @@ private fun MapaScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(132.dp)
+                            .height(126.dp)
                     )
+                    Cristal(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth(),
+                        fondoBlur = lugar.fondoBlur,
+                        shape = RoundedCornerShape(
+                            topStart = 0.dp, topEnd = 0.dp,
+                            bottomStart = 28.dp, bottomEnd = 28.dp
+                        )
+                    ) {
                     Column(
                         Modifier
-                            .align(Alignment.BottomStart)
                             .fillMaxWidth()
-                            .background(Color.White.copy(alpha = 0.88f))
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Row(
@@ -931,6 +1237,7 @@ private fun MapaScreen(
                             )
                             StarsRow(earned = stars, size = 17)
                         }
+                    }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -1042,6 +1349,11 @@ private fun QueEsScreen(progress: Progress, onBack: () -> Unit) {
             fontSize = 21
         ) {
             Sounds.pop()
+            DianVoice.speak(
+                progress,
+                "¡Mira! $b por $a también es ${a * b}. Los puntitos son los mismos.",
+                "sorprendido y alegre"
+            )
             val tmp = a; a = b; b = tmp
         }
         Spacer(Modifier.height(10.dp))
@@ -1109,6 +1421,7 @@ private fun StepButton(text: String, color: Color, onClick: () -> Unit) {
 
 @Composable
 private fun AprenderScreen(
+    progress: Progress,
     table: Int,
     onBack: () -> Unit,
     onPracticar: () -> Unit,
@@ -1118,39 +1431,53 @@ private fun AprenderScreen(
     val lugar = lugarDe(table)
     var expanded by remember { mutableIntStateOf(-1) }
 
+    // Dian cuenta el lore del lugar con su tono emotivo al entrar.
+    LaunchedEffect(table) {
+        DianVoice.speak(progress, lugar.lore, lugar.tono)
+    }
+
     Box(Modifier.fillMaxSize()) {
-        FondoEscena(lugar.fondo, velo = 0.38f)
+        FondoEscena(lugar.fondo, velo = 0.16f)
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp, vertical = 18.dp),
+            .padding(horizontal = 22.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BackButton(onBack)
             Spacer(Modifier.width(12.dp))
-            TarjetaTitulo("${lugar.emoji} ${lugar.nombre}", fontSize = 24)
+            TarjetaTitulo(
+                    "${lugar.emoji} ${lugar.nombre}",
+                    fontSize = 21,
+                    fondoBlur = lugar.fondoBlur,
+                    modifier = Modifier.weight(1f)
+                )
         }
         Spacer(Modifier.height(10.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color.White.copy(alpha = 0.92f))
-                .border(3.dp, Amber, RoundedCornerShape(24.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+        Cristal(
+            modifier = Modifier.fillMaxWidth(),
+            fondoBlur = lugar.fondoBlur,
+            shape = RoundedCornerShape(24.dp)
         ) {
             Text(
                 "🎯 Misión: ${lugar.mision}",
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Black,
                 color = Ink,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             )
         }
         Spacer(Modifier.height(10.dp))
-        Mascot(imageRes = R.drawable.dian_presentando_dato, message = "Mira la tabla del $table y luego ¡cumple la misión! 🗺️")
+        Mascot(
+            imageRes = R.drawable.dian_presentando_dato,
+            message = "Mira la tabla del $table y luego ¡cumple la misión! 🗺️",
+            imageHeight = 140,
+            fondoBlur = lugar.fondoBlur
+        )
         Spacer(Modifier.height(10.dp))
         Text(
             "$table × un número = el $table sumado ese número de veces 🎁\nToca una fila para ver los puntitos 👇",
@@ -1159,8 +1486,14 @@ private fun AprenderScreen(
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
 
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
         for (b in 1..10) {
             val isOpen = expanded == b
             Column(
@@ -1208,14 +1541,16 @@ private fun AprenderScreen(
                         a = table,
                         b = b,
                         color = color,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        fondoBlur = lugar.fondoBlur
                     )
                 }
             }
             Spacer(Modifier.height(10.dp))
         }
+        }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         BigButton(
             text = "🎮 ¡Cumplir la misión!",
             color = color,
@@ -1231,7 +1566,6 @@ private fun AprenderScreen(
                 fontSize = 24
             ) { Sounds.fanfare(); onJefeFinal() }
         }
-        Spacer(Modifier.height(24.dp))
     }
     }
 }
@@ -1265,7 +1599,13 @@ private val MascotEncourage = listOf(
 )
 
 @Composable
-private fun Mascot(imageRes: Int, message: String, modifier: Modifier = Modifier, imageHeight: Int = 175) {
+private fun Mascot(
+    imageRes: Int,
+    message: String,
+    modifier: Modifier = Modifier,
+    imageHeight: Int = 175,
+    fondoBlur: Int? = null
+) {
     val transition = rememberInfiniteTransition(label = "mascot")
     val bounce by transition.animateFloat(
         initialValue = 0f,
@@ -1285,23 +1625,49 @@ private fun Mascot(imageRes: Int, message: String, modifier: Modifier = Modifier
                 .offset(y = (-6 * bounce).dp)
         )
         Spacer(Modifier.width(8.dp))
-        Box(
-            Modifier
-                .weight(1f, fill = false)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color.White.copy(alpha = 0.9f))
-                .border(2.dp, Amber, RoundedCornerShape(20.dp))
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+        Cristal(
+            modifier = Modifier.weight(1f, fill = false),
+            fondoBlur = fondoBlur,
+            shape = RoundedCornerShape(20.dp)
         ) {
             Text(
                 message,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
-                color = Ink
+                color = Ink,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
             )
         }
     }
 }
+
+
+private fun frasePregunta(a: Int, b: Int): String = when ((a + b) % 4) {
+    0 -> "A ver, campeón: ¿cuánto es $a por $b?"
+    1 -> "¡Tu turno! ¿Cuánto es $a por $b?"
+    2 -> "Piensa con calma… ¿cuánto es $a por $b?"
+    else -> "¡Vamos, tú puedes! ¿Cuánto es $a por $b?"
+}
+
+private fun fraseAcierto(a: Int, b: Int, streak: Int): String = when {
+    streak >= 4 -> "¡Increíble racha, campeón! $a por $b es ${a * b}."
+    streak == 3 -> "¡Tres seguidas! ¡Estás encendido! $a por $b es ${a * b}."
+    else -> when ((a + b) % 4) {
+        0 -> "¡Esooo! $a por $b es ${a * b}."
+        1 -> "¡Muy bien, campeón! $a por $b es ${a * b}."
+        2 -> "¡Lo lograste! $a por $b es ${a * b}."
+        else -> "¡Genial! $a por $b es ${a * b}. ¡Sigue así!"
+    }
+}
+
+private fun fraseCasi(a: Int, b: Int): String = when ((a + b) % 3) {
+    0 -> "¡Casi! $a por $b es ${a * b}. Mira los puntitos y lo verás."
+    1 -> "No pasa nada, campeón. $a por $b es ${a * b}. ¡A la otra!"
+    else -> "¡Buen intento! Era ${a * b}, porque el $a sumado $b veces da ${a * b}."
+}
+
+private fun frasePista(a: Int, b: Int): String =
+    "Cuenta conmigo: el $a sumado $b ${if (b == 1) "vez" else "veces"}. ¡Tú puedes!"
 
 @Composable
 private fun PracticarScreen(
@@ -1313,6 +1679,8 @@ private fun PracticarScreen(
 ) {
     val color = if (table != null) tableColor(table) else Pink
     val fondo = if (table != null) lugarDe(table).fondo else R.drawable.escena_reino
+    val fondoBlur = if (table != null) lugarDe(table).fondoBlur else R.drawable.escena_reino_blur
+    val tonoLugar = if (table != null) lugarDe(table).tono else "emocionante y con energía"
     val sessionId = remember { Random.nextInt() }
     val questions = remember(sessionId) { makeQuestions(table) }
     var index by remember { mutableIntStateOf(0) }
@@ -1328,24 +1696,43 @@ private fun PracticarScreen(
     val answered = selected != -1
     val wasCorrect = answered && selected == answer
 
-    // Voz solo en momentos clave, con frases cortas que se cachean.
-    LaunchedEffect(index, answered) {
-        if (answered) {
+    // Dian dice qué multiplicación se está resolviendo, con el tono del
+    // lugar, y precarga la siguiente pregunta para hablar al instante.
+    LaunchedEffect(index) {
+        if (index == 0 && jefeFinal) {
             DianVoice.speak(
                 progress,
-                if (wasCorrect) listOf("¡Esooo!", "¡Muy bien, campeón!", "¡Lo lograste!")[index % 3]
-                else listOf("¡Casi! Mira los puntitos.", "No pasa nada, ¡a la otra!", "¡Tú puedes!")[index % 3]
+                "¡El jefe final ha llegado! Todas las tablas revueltas. ¡A luchar, campeón!",
+                "épico y emocionante, como una batalla final de cuento"
             )
+        }
+        DianVoice.speak(progress, frasePregunta(a, b), tonoLugar)
+        val precarga = mutableListOf(
+            DianVoice.Line(fraseAcierto(a, b, streak + 1), "feliz y celebrando")
+        )
+        if (index < questions.lastIndex) {
+            val (na, nb) = questions[index + 1]
+            precarga.add(DianVoice.Line(frasePregunta(na, nb), tonoLugar))
+        }
+        DianVoice.preload(progress, precarga)
+    }
+    LaunchedEffect(answered) {
+        if (answered) {
+            if (wasCorrect) {
+                DianVoice.speak(progress, fraseAcierto(a, b, streak), "feliz y celebrando")
+            } else {
+                DianVoice.speak(progress, fraseCasi(a, b), "cariñoso y animando, sin regañar")
+            }
         }
     }
     LaunchedEffect(showGroups) {
         if (showGroups && !answered) {
-            DianVoice.speak(progress, "Cuenta los puntitos, ¡tú puedes!")
+            DianVoice.speak(progress, frasePista(a, b), "paciente y alentador")
         }
     }
 
     Box(Modifier.fillMaxSize()) {
-        FondoEscena(fondo, velo = 0.42f)
+        FondoEscena(fondo, velo = 0.14f)
         Column(
             Modifier
                 .fillMaxSize()
@@ -1365,9 +1752,13 @@ private fun PracticarScreen(
                         table != null -> "${lugarDe(table).emoji} ${lugarDe(table).nombre}"
                         else -> "🚀 Reto mezclado"
                     },
-                    fontSize = 22.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Black,
-                    color = Ink
+                    color = Ink,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
                 )
                 Text(
                     if (streak >= 2) "🔥 $streak" else "⭐ $correctCount",
@@ -1404,47 +1795,31 @@ private fun PracticarScreen(
                     wasCorrect -> MascotCheers[index % MascotCheers.size]
                     answered -> MascotEncourage[index % MascotEncourage.size]
                     showGroups -> "Cuenta los puntitos, ¡tú puedes! 👀"
-                    else -> "¿Cuánto es…? ¡Tú sabes! 🧠"
-                }
+                    else -> "¿Cuánto es $a × $b? ¡Tú sabes! 🧠"
+                },
+                imageHeight = if (showGroups) 118 else 138,
+                fondoBlur = fondoBlur
             )
             Spacer(Modifier.height(16.dp))
 
-            // La pregunta, protagonista gigante.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(32.dp))
-                    .background(Color.White.copy(alpha = 0.85f))
-                    .border(3.dp, color.copy(alpha = 0.6f), RoundedCornerShape(32.dp))
-                    .padding(vertical = 22.dp),
-                contentAlignment = Alignment.Center
+            // La pregunta, protagonista gigante, sobre cristal borroso.
+            Cristal(
+                modifier = Modifier.fillMaxWidth(),
+                fondoBlur = fondoBlur,
+                shape = RoundedCornerShape(32.dp)
             ) {
                 Text(
                     "$a × $b = ?",
-                    fontSize = 64.sp,
+                    fontSize = if (showGroups) 50.sp else 62.sp,
                     fontWeight = FontWeight.Black,
-                    color = Ink
+                    color = Ink,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = if (showGroups) 12.dp else 20.dp)
                 )
             }
             Spacer(Modifier.height(12.dp))
-
-            if (!showGroups) {
-                BigButton(
-                    text = "👀 Ver los puntitos",
-                    color = Blue,
-                    fontSize = 20
-                ) { Sounds.hint(); showGroups = true }
-                Spacer(Modifier.height(12.dp))
-            } else {
-                GruposVisual(
-                    a = a,
-                    b = b,
-                    color = color,
-                    modifier = Modifier.fillMaxWidth(),
-                    showCount = answered
-                )
-                Spacer(Modifier.height(14.dp))
-            }
 
             // Opciones grandes, 2 × 2.
             options.chunked(2).forEach { rowOptions ->
@@ -1498,7 +1873,31 @@ private fun PracticarScreen(
                 Spacer(Modifier.height(12.dp))
             }
 
+            if (!showGroups) {
+                BigButton(
+                    text = "👀 Ver los puntitos",
+                    color = Blue,
+                    fontSize = 20
+                ) { Sounds.hint(); showGroups = true }
+                Spacer(Modifier.height(12.dp))
+            } else {
+                GruposVisual(
+                    a = a,
+                    b = b,
+                    color = color,
+                    modifier = Modifier.fillMaxWidth(),
+                    showCount = answered,
+                    fondoBlur = fondoBlur
+                )
+                Spacer(Modifier.height(14.dp))
+            }
+
             if (answered) {
+                Cristal(
+                    modifier = Modifier.fillMaxWidth(),
+                    fondoBlur = fondoBlur,
+                    shape = RoundedCornerShape(22.dp)
+                ) {
                 Text(
                     if (wasCorrect) {
                         "$a sumado $b ${if (b == 1) "vez" else "veces"}: ${sumaRepetida(a, b)} = $answer 🎁"
@@ -1508,8 +1907,12 @@ private fun PracticarScreen(
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
                     color = Ink,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 )
+                }
                 Spacer(Modifier.height(14.dp))
                 BigButton(
                     text = if (index == questions.lastIndex) "🏁 ¡Terminar!" else "➡️ Siguiente",
@@ -1557,14 +1960,29 @@ private fun ResultadoScreen(
         progress.saveStars(table, stars)
         if (table != null) progress.encenderChispa(table)
         Sounds.fanfare()
-        DianVoice.speak(
-            progress,
-            when (stars) {
-                3 -> "¡Increíble! ¡Medalla de oro!"
-                2 -> "¡Muy bien! ¡Medalla de plata!"
-                else -> "¡Buen trabajo! ¡Medalla de bronce!"
-            }
-        )
+        val medalla = when (stars) {
+            3 -> "¡Medalla de oro!"
+            2 -> "¡Medalla de plata!"
+            else -> "¡Medalla de bronce!"
+        }
+        when {
+            jefeFinal -> DianVoice.speak(
+                progress,
+                "¡Venciste al jefe final, campeón! El Reino de los Números brilla otra vez. $medalla",
+                "majestuoso y épico, celebrando a un héroe"
+            )
+            table != null -> DianVoice.speak(
+                progress,
+                "¡Encendiste la chispa de ${lugarDe(table).nombre}! " +
+                    "Mi pantalla brilla un poco más. $medalla",
+                lugarDe(table).tono
+            )
+            else -> DianVoice.speak(
+                progress,
+                "¡Reto mezclado completado, campeón! $medalla",
+                "feliz y celebrando"
+            )
+        }
     }
     val pop = remember { Animatable(0.4f) }
     LaunchedEffect(Unit) {
@@ -1574,7 +1992,7 @@ private fun ResultadoScreen(
     Box(Modifier.fillMaxSize()) {
         FondoEscena(
             if (table != null) lugarDe(table).fondo else R.drawable.escena_reino,
-            velo = 0.30f
+            velo = 0.12f
         )
         Column(
             Modifier
@@ -1588,10 +2006,22 @@ private fun ResultadoScreen(
                 painter = painterResource(R.drawable.dian_saludando_encanto),
                 contentDescription = "Dian celebrando",
                 modifier = Modifier
-                    .height(270.dp)
+                    .height(245.dp)
                     .scale(pop.value)
             )
             Spacer(Modifier.height(8.dp))
+            Cristal(
+                modifier = Modifier.fillMaxWidth(),
+                fondoBlur = if (table != null) lugarDe(table).fondoBlur
+                else R.drawable.escena_reino_blur,
+                shape = RoundedCornerShape(28.dp)
+            ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             Text(
                 when (stars) {
                     3 -> "¡INCREÍBLE! 🎉"
@@ -1631,7 +2061,9 @@ private fun ResultadoScreen(
                 fontWeight = FontWeight.Black,
                 color = Orange
             )
-            Spacer(Modifier.height(28.dp))
+            }
+            }
+            Spacer(Modifier.height(24.dp))
             BigButton(
                 text = "🔁 ¡Otra vez!",
                 color = Green,
@@ -1690,8 +2122,9 @@ private fun AjustesScreen(progress: Progress, onBack: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "Pega aquí tu llave gratuita de Google AI Studio. " +
-                "Se guarda solo en este teléfono. Sin llave o sin internet, " +
+                "Pega aquí tu llave gratuita de Google AI Studio. " +
+                "Se guarda solo en este teléfono, y las frases de Dian se " +
+                "guardan para sonar al instante. Sin llave o sin internet, " +
                 "la app funciona igual con sonidos y globos de texto.",
             fontSize = 17.sp,
             color = Ink.copy(alpha = 0.75f),
@@ -1753,7 +2186,7 @@ private fun AjustesScreen(progress: Progress, onBack: () -> Unit) {
                 status = "Primero pega tu llave de Gemini 🙂"
             } else {
                 status = "Probando… si no suena, revisa internet o la llave."
-                DianVoice.speak(progress, "¡Hola! Soy Dian, y ya tengo voz.")
+                DianVoice.speak(progress, "¡Hola! Soy Dian, y ya tengo voz. ¿Jugamos?", "alegre y cálido")
             }
         }
         Spacer(Modifier.height(12.dp))
