@@ -1156,7 +1156,7 @@ private fun FondoEscena(res: Int, velo: Float = 0.35f) {
             Brush.verticalGradient(listOf(
                 Color(0xFF06080C).copy(alpha = velo * 0.85f),
                 Color(0xFF06080C).copy(alpha = velo * 0.22f),
-                Color(0xFF06080C).copy(alpha = velo))))
+                Color(0xFF06080C).copy(alpha = velo)))))
     }
 }
 
