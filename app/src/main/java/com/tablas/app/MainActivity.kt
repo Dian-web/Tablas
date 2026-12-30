@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
@@ -101,6 +102,33 @@ private val TableColors = listOf(
 )
 
 private fun tableColor(table: Int): Color = TableColors[(table - 2).coerceIn(0, TableColors.lastIndex)]
+
+// ------------------------- Reino de los Números ----------------------------
+// Dian es el guardián de la Multiplicación y su pantalla se apagó por
+// zonas: cada lugar guarda una chispa de luz que se enciende al completar
+// la misión de su tabla.
+
+private data class Lugar(
+    val table: Int,
+    val nombre: String,
+    val emoji: String,
+    val mision: String,
+    val fondo: Int
+)
+
+private val Lugares = listOf(
+    Lugar(2, "Bosque de los Dúos", "🌲", "Enciende las luciérnagas contando de 2 en 2.", R.drawable.escena_bosque),
+    Lugar(3, "Aldea de las Tres Casas", "🏡", "Ayuda en el mercadito sumando de 3 en 3.", R.drawable.escena_aldea),
+    Lugar(4, "Puente de las Cuatro Torres", "🏰", "Cruza el puente contando las torres de 4 en 4.", R.drawable.escena_puente),
+    Lugar(5, "Playa de las Cinco Estrellas", "⭐", "Junta estrellas de mar de 5 en 5.", R.drawable.escena_playa),
+    Lugar(6, "Montaña de los Seis Picos", "🏔️", "Sube en teleférico sumando de 6 en 6.", R.drawable.escena_montana),
+    Lugar(7, "Desierto de las Siete Dunas", "🏜️", "Encuentra el oasis contando de 7 en 7.", R.drawable.escena_desierto),
+    Lugar(8, "Ciudad de las Ocho Luces", "🌃", "Enciende las luces de la ciudad de 8 en 8.", R.drawable.escena_ciudad),
+    Lugar(9, "Volcán de los Nueve Ríos", "🌋", "Junta cristales brillantes de 9 en 9.", R.drawable.escena_volcan),
+    Lugar(10, "Reino del Diez", "👑", "¡El jefe final! Todas las tablas revueltas.", R.drawable.escena_reino)
+)
+
+private fun lugarDe(table: Int): Lugar = Lugares.first { it.table == table }
 
 // ----------------------------- Sonidos suaves ------------------------------
 
@@ -179,6 +207,21 @@ private class Progress(context: Context) {
 
     fun totalStars(): Int =
         (2..10).sumOf { bestStars(it) } + bestStars(null)
+
+    // Chispas de luz: un lugar se enciende al completar su misión.
+    // Migra solo: si ya tenía estrellitas de versiones anteriores, cuenta.
+    fun chispaEncendida(table: Int): Boolean =
+        prefs.getBoolean("chispa_$table", false) || bestStars(table) > 0
+
+    fun encenderChispa(table: Int) {
+        prefs.edit().putBoolean("chispa_$table", true).apply()
+    }
+
+    fun totalChispas(): Int = (2..10).count { chispaEncendida(it) }
+
+    var introVista: Boolean
+        get() = prefs.getBoolean("intro_vista", false)
+        set(value) = prefs.edit().putBoolean("intro_vista", value).apply()
 
     // Llave de Gemini: la pega un adulto en Ajustes y vive solo en el
     // teléfono. Nunca va escrita en el código ni en el repo.
@@ -291,12 +334,19 @@ private object DianVoice {
 // ------------------------------ Pantallas ----------------------------------
 
 private sealed interface Screen {
-    data object Home : Screen
+    data object Inicio : Screen
+    data object Intro : Screen
+    data object Mapa : Screen
     data object QueEs : Screen
     data object Ajustes : Screen
     data class Aprender(val table: Int) : Screen
-    data class Practicar(val table: Int?) : Screen
-    data class Resultado(val table: Int?, val correct: Int, val total: Int) : Screen
+    data class Practicar(val table: Int?, val jefeFinal: Boolean = false) : Screen
+    data class Resultado(
+        val table: Int?,
+        val correct: Int,
+        val total: Int,
+        val jefeFinal: Boolean = false
+    ) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -310,11 +360,14 @@ class MainActivity : ComponentActivity() {
 private fun TablasApp() {
     val context = LocalContext.current
     val progress = remember { Progress(context) }
-    var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    var screen by remember { mutableStateOf<Screen>(Screen.Inicio) }
     var homeRefresh by remember { mutableIntStateOf(0) }
 
-    BackHandler(enabled = screen !is Screen.Home) {
-        screen = Screen.Home
+    BackHandler(enabled = screen !is Screen.Inicio) {
+        screen = when (screen) {
+            Screen.Mapa, Screen.Intro, Screen.QueEs, Screen.Ajustes -> Screen.Inicio
+            else -> Screen.Mapa
+        }
         homeRefresh++
     }
 
@@ -326,37 +379,56 @@ private fun TablasApp() {
                 .systemBarsPadding()
         ) {
             when (val s = screen) {
-                Screen.Home -> HomeScreen(
+                Screen.Inicio -> InicioScreen(
                     progress = progress,
                     refreshKey = homeRefresh,
+                    onJugar = {
+                        screen = if (progress.introVista) Screen.Mapa else Screen.Intro
+                    },
                     onQueEs = { screen = Screen.QueEs },
-                    onTable = { screen = Screen.Aprender(it) },
                     onReto = { screen = Screen.Practicar(null) },
                     onAjustes = { screen = Screen.Ajustes }
                 )
-                Screen.QueEs -> QueEsScreen(progress = progress, onBack = { screen = Screen.Home })
-                Screen.Ajustes -> AjustesScreen(progress = progress, onBack = { screen = Screen.Home })
+                Screen.Intro -> IntroScreen(
+                    progress = progress,
+                    onTerminar = {
+                        progress.introVista = true
+                        screen = Screen.Mapa
+                    }
+                )
+                Screen.Mapa -> MapaScreen(
+                    progress = progress,
+                    refreshKey = homeRefresh,
+                    onBack = { screen = Screen.Inicio },
+                    onLugar = { screen = Screen.Aprender(it) },
+                    onReto = { screen = Screen.Practicar(null) }
+                )
+                Screen.QueEs -> QueEsScreen(progress = progress, onBack = { screen = Screen.Inicio })
+                Screen.Ajustes -> AjustesScreen(progress = progress, onBack = { screen = Screen.Inicio })
                 is Screen.Aprender -> AprenderScreen(
                     table = s.table,
-                    onBack = { screen = Screen.Home },
-                    onPracticar = { screen = Screen.Practicar(s.table) }
+                    onBack = { screen = Screen.Mapa },
+                    onPracticar = { screen = Screen.Practicar(s.table) },
+                    onJefeFinal = { screen = Screen.Practicar(null, jefeFinal = true) }
                 )
                 is Screen.Practicar -> PracticarScreen(
                     progress = progress,
                     table = s.table,
-                    onBack = { screen = Screen.Home },
+                    jefeFinal = s.jefeFinal,
+                    onBack = { screen = Screen.Mapa },
                     onFinish = { correct, total ->
-                        screen = Screen.Resultado(s.table, correct, total)
+                        screen = Screen.Resultado(s.table, correct, total, s.jefeFinal)
                     }
                 )
                 is Screen.Resultado -> ResultadoScreen(
                     table = s.table,
                     correct = s.correct,
                     total = s.total,
+                    jefeFinal = s.jefeFinal,
                     progress = progress,
-                    onOtraVez = { screen = Screen.Practicar(s.table) },
+                    onOtraVez = { screen = Screen.Practicar(s.table, s.jefeFinal) },
                     onHome = {
-                        screen = Screen.Home
+                        screen = Screen.Mapa
                         homeRefresh++
                     }
                 )
@@ -534,128 +606,344 @@ private fun sumaRepetida(a: Int, b: Int): String =
     if (b <= 6) List(b) { a.toString() }.joinToString(" + ")
     else "$a + $a + $a + … + $a"
 
-// -------------------------------- Portada ----------------------------------
+// --------------------------- Fondo de escenario ----------------------------
 
 @Composable
-private fun HomeScreen(
+private fun FondoEscena(fondo: Int, velo: Float = 0.30f) {
+    Box(Modifier.fillMaxSize()) {
+        Image(
+            painter = painterResource(fondo),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        // Velo suave para que el texto y los botones se lean encima.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = velo),
+                            Color.White.copy(alpha = velo * 0.35f),
+                            Color.White.copy(alpha = velo)
+                        )
+                    )
+                )
+        )
+    }
+}
+
+@Composable
+private fun TarjetaTitulo(texto: String, fontSize: Int = 42) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color.White.copy(alpha = 0.88f))
+            .border(3.dp, Amber, RoundedCornerShape(28.dp))
+            .padding(horizontal = 22.dp, vertical = 10.dp)
+    ) {
+        Text(
+            texto,
+            fontSize = fontSize.sp,
+            fontWeight = FontWeight.Black,
+            color = Ink,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+// ------------------------- Pantalla de inicio ------------------------------
+
+@Composable
+private fun InicioScreen(
     progress: Progress,
     refreshKey: Int,
+    onJugar: () -> Unit,
     onQueEs: () -> Unit,
-    onTable: (Int) -> Unit,
     onReto: () -> Unit,
     onAjustes: () -> Unit
 ) {
     val totalStars = remember(refreshKey) { progress.totalStars() }
+    val chispas = remember(refreshKey) { progress.totalChispas() }
     LaunchedEffect(Unit) {
         DianVoice.speak(progress, "¡Hola! Soy Dian. ¿Jugamos a multiplicar?")
     }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp, vertical = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+    Box(Modifier.fillMaxSize()) {
+        FondoEscena(R.drawable.escena_reino, velo = 0.18f)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.width(44.dp))
-            Text("¡A Multiplicar!", fontSize = 44.sp, fontWeight = FontWeight.Black, color = Ink)
-            // Engrane discreto: ajustes solo para adultos (voz de Dian).
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.6f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { Sounds.tap(); onAjustes() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("⚙️", fontSize = 20.sp)
-            }
-        }
-        Text(
-            "⭐ $totalStars estrellitas",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = Orange
-        )
-        Spacer(Modifier.height(14.dp))
-        Mascot(
-            imageRes = R.drawable.dian_saludando_feliz,
-            message = "¡Hola! Soy Dian. ¿Jugamos a multiplicar? 🎮",
-            imageHeight = 200
-        )
-        Spacer(Modifier.height(16.dp))
-
-        BigButton(
-            text = "🔑 El secreto de Dian",
-            color = Purple,
-            modifier = Modifier.fillMaxWidth(),
-            fontSize = 25
-        ) { Sounds.tap(); onQueEs() }
-
-        Spacer(Modifier.height(22.dp))
-        Text(
-            "Elige un mundo 👇",
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Black,
-            color = Ink
-        )
-        Spacer(Modifier.height(12.dp))
-
-        val tables = (2..10).toList()
-        tables.chunked(3).forEach { rowTables ->
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                rowTables.forEach { table ->
-                    val stars = remember(refreshKey, table) { progress.bestStars(table) }
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(tableColor(table))
-                            .border(3.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(28.dp))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { Sounds.tap(); onTable(table) }
-                            .padding(vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            "$table",
-                            fontSize = 40.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White
-                        )
-                        StarsRow(earned = stars, size = 16)
-                    }
+                Spacer(Modifier.width(64.dp))
+                TarjetaTitulo("¡A Multiplicar!", fontSize = 38)
+                // Engrane grande y visible: ajustes para adultos (voz).
+                Box(
+                    Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.95f))
+                        .border(3.dp, Amber, CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { Sounds.tap(); onAjustes() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("⚙️", fontSize = 32.sp)
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.White.copy(alpha = 0.88f))
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    "⭐ $totalStars estrellitas   ✨ $chispas de 9 chispas",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Orange
+                )
+            }
             Spacer(Modifier.height(12.dp))
+            Mascot(
+                imageRes = R.drawable.dian_saludando_feliz,
+                message = "¡Hola! Soy Dian, el guardián de la Multiplicación ✨",
+                imageHeight = 215
+            )
+            Spacer(Modifier.height(18.dp))
+            BigButton(
+                text = "▶️ ¡JUGAR!",
+                color = Green,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 36
+            ) { Sounds.tap(); onJugar() }
+            Spacer(Modifier.height(14.dp))
+            BigButton(
+                text = "🔑 El secreto de Dian",
+                color = Purple,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 24
+            ) { Sounds.tap(); onQueEs() }
+            Spacer(Modifier.height(12.dp))
+            BigButton(
+                text = "🚀 ¡Reto mezclado!",
+                color = Pink,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 24
+            ) { Sounds.tap(); onReto() }
+            Spacer(Modifier.height(12.dp))
+            // Ajustes también como botón con texto, imposible de perder.
+            BigButton(
+                text = "⚙️ Ajustes (voz de Dian)",
+                color = Blue,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 22
+            ) { Sounds.tap(); onAjustes() }
+            Spacer(Modifier.height(16.dp))
         }
+    }
+}
 
-        Spacer(Modifier.height(6.dp))
-        BigButton(
-            text = "🚀 ¡Reto mezclado!",
-            color = Pink,
-            modifier = Modifier.fillMaxWidth(),
-            fontSize = 28
-        ) { Sounds.tap(); onReto() }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "Todas las tablas revueltas, como un juego 🎲",
-            fontSize = 17.sp,
-            color = Ink.copy(alpha = 0.7f),
-            fontWeight = FontWeight.Bold
+// ------------------------------ La trama -----------------------------------
+
+@Composable
+private fun IntroScreen(progress: Progress, onTerminar: () -> Unit) {
+    var paso by remember { mutableIntStateOf(0) }
+    val pasos = listOf(
+        Triple(
+            R.drawable.dian_saludando_feliz,
+            "¡Hola! Soy Dian ✨",
+            "Soy el guardián de la Multiplicación en el Reino de los Números."
+        ),
+        Triple(
+            R.drawable.dian_encogido_sorpresa,
+            "¡Mi pantalla se apagó! 😲",
+            "Una noche, las 9 chispas de luz del reino se escondieron en 9 lugares."
+        ),
+        Triple(
+            R.drawable.dian_senalando_derecha_feliz,
+            "¿Me ayudas? 💪",
+            "Viaja conmigo, resuelve las tablas de cada lugar y enciende todas las chispas."
         )
+    )
+    val (imagen, titulo, texto) = pasos[paso]
+    LaunchedEffect(paso) {
+        DianVoice.speak(progress, texto)
+    }
+    Box(Modifier.fillMaxSize()) {
+        FondoEscena(R.drawable.escena_bosque, velo = 0.22f)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Mascot(imageRes = imagen, message = titulo, imageHeight = 230)
+            Spacer(Modifier.height(20.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Color.White.copy(alpha = 0.92f))
+                    .border(3.dp, Amber, RoundedCornerShape(26.dp))
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+            ) {
+                Text(
+                    texto,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(pasos.size) { i ->
+                    Text(if (i == paso) "🌟" else "☆", fontSize = 26.sp)
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            BigButton(
+                text = if (paso == pasos.lastIndex) "🗺️ ¡A la aventura!" else "➡️ Siguiente",
+                color = Green,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 28
+            ) {
+                Sounds.tap()
+                if (paso == pasos.lastIndex) onTerminar() else paso++
+            }
+        }
+    }
+}
+
+// --------------------------- Mapa del reino --------------------------------
+
+@Composable
+private fun MapaScreen(
+    progress: Progress,
+    refreshKey: Int,
+    onBack: () -> Unit,
+    onLugar: (Int) -> Unit,
+    onReto: () -> Unit
+) {
+    val chispas = remember(refreshKey) { progress.totalChispas() }
+    Box(Modifier.fillMaxSize()) {
+        FondoEscena(R.drawable.escena_puente, velo = 0.35f)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BackButton(onBack)
+                Spacer(Modifier.width(12.dp))
+                TarjetaTitulo("🗺️ Mapa del Reino", fontSize = 30)
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.White.copy(alpha = 0.9f))
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    if (chispas >= 9) "✨ ¡Reino encendido! ¡Lo lograste! 🎉"
+                    else "✨ Chispas encendidas: $chispas de 9",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Orange
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+
+            Lugares.forEach { lugar ->
+                val stars = remember(refreshKey, lugar.table) { progress.bestStars(lugar.table) }
+                val encendida = remember(refreshKey, lugar.table) {
+                    progress.chispaEncendida(lugar.table)
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .border(3.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(28.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { Sounds.tap(); onLugar(lugar.table) }
+                ) {
+                    Image(
+                        painter = painterResource(lugar.fondo),
+                        contentDescription = lugar.nombre,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(132.dp)
+                    )
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .background(Color.White.copy(alpha = 0.88f))
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "${lugar.emoji} ${lugar.nombre}",
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Ink,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                if (encendida) "✨" else "🌑",
+                                fontSize = 24.sp
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Tabla del ${lugar.table}" +
+                                    if (lugar.table == 10) " · 👑 Jefe final" else "",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = tableColor(lugar.table)
+                            )
+                            StarsRow(earned = stars, size = 17)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            BigButton(
+                text = "🚀 ¡Reto mezclado!",
+                color = Pink,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 26
+            ) { Sounds.tap(); onReto() }
+            Spacer(Modifier.height(20.dp))
+        }
     }
 }
 
@@ -820,10 +1108,18 @@ private fun StepButton(text: String, color: Color, onClick: () -> Unit) {
 // ------------------------------- Aprender ----------------------------------
 
 @Composable
-private fun AprenderScreen(table: Int, onBack: () -> Unit, onPracticar: () -> Unit) {
+private fun AprenderScreen(
+    table: Int,
+    onBack: () -> Unit,
+    onPracticar: () -> Unit,
+    onJefeFinal: () -> Unit
+) {
     val color = tableColor(table)
+    val lugar = lugarDe(table)
     var expanded by remember { mutableIntStateOf(-1) }
 
+    Box(Modifier.fillMaxSize()) {
+        FondoEscena(lugar.fondo, velo = 0.38f)
     Column(
         Modifier
             .fillMaxSize()
@@ -834,15 +1130,27 @@ private fun AprenderScreen(table: Int, onBack: () -> Unit, onPracticar: () -> Un
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BackButton(onBack)
             Spacer(Modifier.width(12.dp))
+            TarjetaTitulo("${lugar.emoji} ${lugar.nombre}", fontSize = 24)
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color.White.copy(alpha = 0.92f))
+                .border(3.dp, Amber, RoundedCornerShape(24.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
             Text(
-                "🌍 Mundo del $table",
-                fontSize = 34.sp,
+                "🎯 Misión: ${lugar.mision}",
+                fontSize = 19.sp,
                 fontWeight = FontWeight.Black,
-                color = Ink
+                color = Ink,
+                textAlign = TextAlign.Center
             )
         }
-        Spacer(Modifier.height(6.dp))
-        Mascot(imageRes = R.drawable.dian_presentando_dato, message = "Mira el mapa del mundo y luego ¡a jugar! 🗺️")
+        Spacer(Modifier.height(10.dp))
+        Mascot(imageRes = R.drawable.dian_presentando_dato, message = "Mira la tabla del $table y luego ¡cumple la misión! 🗺️")
         Spacer(Modifier.height(10.dp))
         Text(
             "$table × un número = el $table sumado ese número de veces 🎁\nToca una fila para ver los puntitos 👇",
@@ -909,12 +1217,22 @@ private fun AprenderScreen(table: Int, onBack: () -> Unit, onPracticar: () -> Un
 
         Spacer(Modifier.height(8.dp))
         BigButton(
-            text = "🎮 ¡A practicar!",
+            text = "🎮 ¡Cumplir la misión!",
             color = color,
             modifier = Modifier.fillMaxWidth(),
             fontSize = 28
         ) { Sounds.tap(); onPracticar() }
+        if (table == 10) {
+            Spacer(Modifier.height(12.dp))
+            BigButton(
+                text = "👑 ¡Jefe final! Todas las tablas",
+                color = Pink,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 24
+            ) { Sounds.fanfare(); onJefeFinal() }
+        }
         Spacer(Modifier.height(24.dp))
+    }
     }
 }
 
@@ -989,10 +1307,12 @@ private fun Mascot(imageRes: Int, message: String, modifier: Modifier = Modifier
 private fun PracticarScreen(
     progress: Progress,
     table: Int?,
+    jefeFinal: Boolean = false,
     onBack: () -> Unit,
     onFinish: (correct: Int, total: Int) -> Unit
 ) {
     val color = if (table != null) tableColor(table) else Pink
+    val fondo = if (table != null) lugarDe(table).fondo else R.drawable.escena_reino
     val sessionId = remember { Random.nextInt() }
     val questions = remember(sessionId) { makeQuestions(table) }
     var index by remember { mutableIntStateOf(0) }
@@ -1025,6 +1345,7 @@ private fun PracticarScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
+        FondoEscena(fondo, velo = 0.42f)
         Column(
             Modifier
                 .fillMaxSize()
@@ -1039,7 +1360,11 @@ private fun PracticarScreen(
             ) {
                 BackButton(onBack)
                 Text(
-                    if (table != null) "🌍 Mundo del $table" else "🚀 Reto mezclado",
+                    when {
+                        jefeFinal -> "👑 ¡Jefe final!"
+                        table != null -> "${lugarDe(table).emoji} ${lugarDe(table).nombre}"
+                        else -> "🚀 Reto mezclado"
+                    },
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Black,
                     color = Ink
@@ -1218,6 +1543,7 @@ private fun ResultadoScreen(
     table: Int?,
     correct: Int,
     total: Int,
+    jefeFinal: Boolean = false,
     progress: Progress,
     onOtraVez: () -> Unit,
     onHome: () -> Unit
@@ -1229,6 +1555,7 @@ private fun ResultadoScreen(
     }
     LaunchedEffect(Unit) {
         progress.saveStars(table, stars)
+        if (table != null) progress.encenderChispa(table)
         Sounds.fanfare()
         DianVoice.speak(
             progress,
@@ -1245,6 +1572,10 @@ private fun ResultadoScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
+        FondoEscena(
+            if (table != null) lugarDe(table).fondo else R.drawable.escena_reino,
+            velo = 0.30f
+        )
         Column(
             Modifier
                 .fillMaxSize()
@@ -1276,10 +1607,13 @@ private fun ResultadoScreen(
             StarsRow(earned = stars, size = 56)
             Spacer(Modifier.height(12.dp))
             Text(
-                if (table != null) {
-                    "Completaste el Mundo del $table 🌍\nAcertaste $correct de $total"
-                } else {
-                    "Completaste el Reto mezclado 🚀\nAcertaste $correct de $total"
+                when {
+                    jefeFinal ->
+                        "👑 ¡Venciste al jefe final!\nAcertaste $correct de $total"
+                    table != null ->
+                        "✨ ¡Encendiste la chispa de ${lugarDe(table).nombre}!\nAcertaste $correct de $total"
+                    else ->
+                        "Completaste el Reto mezclado 🚀\nAcertaste $correct de $total"
                 },
                 fontSize = 23.sp,
                 fontWeight = FontWeight.Bold,
@@ -1306,7 +1640,7 @@ private fun ResultadoScreen(
             ) { Sounds.tap(); onOtraVez() }
             Spacer(Modifier.height(12.dp))
             BigButton(
-                text = "🏠 Mundos",
+                text = "🗺️ Mapa del Reino",
                 color = Blue,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 27
