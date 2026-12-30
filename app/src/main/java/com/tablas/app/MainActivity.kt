@@ -9,6 +9,9 @@ import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
@@ -39,13 +42,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,7 +85,10 @@ import com.tablas.R
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -620,6 +629,9 @@ private object DianVoice {
     private val queue = ArrayDeque<Line>()
     private val inFlight = HashSet<String>()
     @Volatile private var workerRunning = false
+    @Volatile private var epoch = 0
+    @Volatile private var currentTrack: AudioTrack? = null
+    private val fetchGate = java.util.concurrent.Semaphore(2)
     @Volatile private var appContext: Context? = null
 
     fun init(context: Context) {
@@ -647,6 +659,10 @@ private object DianVoice {
     /** Diálogo importante (felicitar/animar): limpia la cola y habla ya. */
     fun speakNow(progress: Progress, phrase: String, tone: String = "alegre y cálido") {
         if (!progress.voiceEnabled || progress.geminiApiKey.isBlank()) return
+        // Interrumpe lo que Dian esté diciendo/pidiendo: la felicitación
+        // nunca espera detrás de la pregunta anterior.
+        epoch++
+        try { currentTrack?.pause(); currentTrack?.flush(); currentTrack?.stop() } catch (_: Exception) {}
         synchronized(queue) {
             queue.clear()
             queue.addLast(Line(phrase, tone))
@@ -661,7 +677,9 @@ private object DianVoice {
         Thread {
             for (line in lines) {
                 try {
-                    loadOrFetch(key, line)
+                    // Máx. 2 peticiones a la vez: cuidar cuota y red.
+                    fetchGate.acquire()
+                    try { loadOrFetch(key, line) } finally { fetchGate.release() }
                 } catch (_: Exception) {
                     // Precargar es un extra: si falla, se pide al hablar.
                 }
@@ -683,9 +701,10 @@ private object DianVoice {
                         queue.removeFirst()
                     }
                 } ?: break
+                val myEpoch = epoch
                 try {
                     val pcm = loadOrFetch(key, line)
-                    if (pcm != null) playPcm(pcm)
+                    if (pcm != null && myEpoch == epoch) playPcm(pcm, myEpoch)
                 } catch (_: Exception) {
                     // Respaldo silencioso: sonidos y globo siguen como siempre.
                 }
@@ -711,7 +730,21 @@ private object DianVoice {
                 waited += 120
             }
             synchronized(memCache) { memCache[id]?.let { return it } }
-            return readDisk(id)
+            readDisk(id)?.let { return it }
+            // La precarga falló o tardó demasiado: pedirlo aquí mismo
+            // en vez de perder la frase en silencio.
+            val retry = synchronized(inFlight) {
+                if (id in inFlight) false else { inFlight.add(id); true }
+            }
+            if (!retry) return null
+            try {
+                val pcm = fetchPcm(apiKey, line) ?: return null
+                synchronized(memCache) { memCache[id] = pcm }
+                writeDisk(id, pcm)
+                return pcm
+            } finally {
+                synchronized(inFlight) { inFlight.remove(id) }
+            }
         }
         try {
             val pcm = fetchPcm(apiKey, line) ?: return null
@@ -772,8 +805,45 @@ private object DianVoice {
         )
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 8000
-            readTimeout = 20000
+            connectTimeout = 6000
+            readTimeout = 15000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            // Un reintento corto ante saturación del servicio gratuito.
+            if (code == 429 || code >= 500) {
+                Thread.sleep(900)
+                return fetchPcmOnce(apiKey, body)
+            }
+            return null
+        }
+        val json = JSONObject(conn.inputStream.bufferedReader().readText())
+        // El audio no siempre viene en la primera parte: buscar inlineData.
+        val parts = json.optJSONArray("candidates")
+            ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+        var data = ""
+        if (parts != null) {
+            for (i in 0 until parts.length()) {
+                val d = parts.optJSONObject(i)?.optJSONObject("inlineData")
+                    ?.optString("data").orEmpty()
+                if (d.isNotEmpty()) { data = d; break }
+            }
+        }
+        if (data.isEmpty()) return null
+        return Base64.decode(data, Base64.DEFAULT)
+    }
+
+    private fun fetchPcmOnce(apiKey: String, body: JSONObject): ByteArray? {
+        val url = URL(
+            "https://generativelanguage.googleapis.com/v1beta/models/" +
+                "gemini-2.5-flash-preview-tts:generateContent"
+        )
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 6000; readTimeout = 15000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("x-goog-api-key", apiKey)
@@ -781,21 +851,21 @@ private object DianVoice {
         conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         if (conn.responseCode !in 200..299) return null
         val json = JSONObject(conn.inputStream.bufferedReader().readText())
-        val data = json.optJSONArray("candidates")
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-            ?.optJSONObject(0)
-            ?.optJSONObject("inlineData")
-            ?.optString("data")
-            .orEmpty()
-        if (data.isEmpty()) return null
-        return Base64.decode(data, Base64.DEFAULT)
+        val parts = json.optJSONArray("candidates")
+            ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+        if (parts != null) {
+            for (i in 0 until parts.length()) {
+                val d = parts.optJSONObject(i)?.optJSONObject("inlineData")
+                    ?.optString("data").orEmpty()
+                if (d.isNotEmpty()) return Base64.decode(d, Base64.DEFAULT)
+            }
+        }
+        return null
     }
 
     // Gemini devuelve PCM crudo: 24 kHz, mono, 16 bits. Se reproduce un
     // pelito más rápido (×1.07) para que no se oiga lento, sin apurarlo.
-    private fun playPcm(pcm: ByteArray) {
+    private fun playPcm(pcm: ByteArray, myEpoch: Int = epoch) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -813,11 +883,18 @@ private object DianVoice {
             .setBufferSizeInBytes(pcm.size.coerceAtLeast(4096))
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
+        currentTrack = track
         track.write(pcm, 0, pcm.size)
         track.playbackRate = 25700
         track.play()
-        Thread.sleep((pcm.size * 1000L / (24000 * 2) * 100 / 107) + 120)
+        var remaining = (pcm.size * 1000L / (24000 * 2) * 100 / 107) + 120
+        while (remaining > 0 && myEpoch == epoch) {
+            val step = minOf(remaining, 90L)
+            Thread.sleep(step); remaining -= step
+        }
+        try { track.stop() } catch (_: Exception) {}
         track.release()
+        if (currentTrack === track) currentTrack = null
     }
 }
 
@@ -849,7 +926,39 @@ private sealed interface Screen {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pantallaCompleta()
         setContent { TablasApp() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pantallaCompleta()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) pantallaCompleta()
+    }
+
+    /**
+     * Pantalla completa de verdad: sin barra de notificaciones ni de
+     * navegación durante todo el juego. Al deslizar desde el borde
+     * aparecen un instante y se vuelven a esconder solas.
+     */
+    private fun pantallaCompleta() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
     }
 }
 
@@ -868,7 +977,8 @@ private fun TablasApp() {
         refresh++
     }
     Box(Modifier.fillMaxSize().background(Abismo)) {
-        Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        // Solo se respeta el notch/cámara; las barras del sistema van ocultas.
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
             when (val s = screen) {
                 Screen.Inicio -> InicioScreen(progress, refresh,
                     onAventura = { screen = if (progress.introVista) Screen.Mapa else Screen.Intro },
@@ -919,18 +1029,22 @@ private fun VoxelButton(
     modifier: Modifier = Modifier,
     fontSize: Int = 15,
     enabled: Boolean = true,
+    fillHeight: Boolean = false,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
-    Box(modifier.padding(top = if (pressed && enabled) 4.dp else 0.dp)) {
+    val baja = if (pressed && enabled) 4.dp else 0.dp
+    Box(modifier) {
         Box(
             Modifier.matchParentSize().offset(y = if (pressed && enabled) 1.dp else 5.dp)
                 .clip(RoundedCornerShape(8.dp)).background(SombraDura)
         )
         Box(
             Modifier.fillMaxWidth()
+                .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
+                .offset(y = baja)
                 .clip(RoundedCornerShape(8.dp))
                 .background(Brush.verticalGradient(
                     if (enabled) listOf(top, bottom) else listOf(Color(0xFF3A4353), Color(0xFF232B38))))
@@ -939,23 +1053,34 @@ private fun VoxelButton(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     Sounds.piedra(); onClick()
                 }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
+            // Brillo especular superior del bloque voxel.
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(4.dp)
+                .background(Color.White.copy(alpha = if (enabled) 0.22f else 0.06f)))
             Text(text, color = if (enabled) Color(0xFFFFFEF6) else Color(0xFF9FB0C8),
                 fontFamily = DisplayFont, fontWeight = FontWeight.Black,
-                fontSize = fontSize.sp, textAlign = TextAlign.Center, maxLines = 2)
+                fontSize = fontSize.sp, lineHeight = (fontSize * 1.08f).sp,
+                letterSpacing = 0.4.sp,
+                textAlign = TextAlign.Center, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun PanelPiedra(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(modifier.padding(bottom = 6.dp)) {
+private fun PanelPiedra(
+    modifier: Modifier = Modifier, fillHeight: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    Box(modifier) {
         Box(Modifier.matchParentSize().offset(y = 6.dp)
             .clip(RoundedCornerShape(12.dp)).background(SombraDura))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            Modifier.fillMaxWidth()
+                .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
+                .clip(RoundedCornerShape(12.dp))
                 .background(Brush.verticalGradient(listOf(Color(0xFF283141), Color(0xFF191F2A))))
                 .border(3.dp, SombraDura, RoundedCornerShape(12.dp))
                 .padding(12.dp)
@@ -964,12 +1089,17 @@ private fun PanelPiedra(modifier: Modifier = Modifier, content: @Composable () -
 }
 
 @Composable
-private fun Globo(text: String, modifier: Modifier = Modifier) {
-    Box(modifier.clip(RoundedCornerShape(12.dp))
-        .background(Brush.verticalGradient(listOf(Color(0xFFFFF9EC), Pergamino)))
-        .border(3.dp, Cacao, RoundedCornerShape(12.dp))
-        .padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Text(text, color = Cacao, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, lineHeight = 16.sp)
+private fun Globo(text: String, modifier: Modifier = Modifier, fontSize: Int = 13) {
+    Box(modifier) {
+        Box(Modifier.matchParentSize().offset(y = 5.dp)
+            .clip(RoundedCornerShape(12.dp)).background(SombraDura))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFFFFF9EC), Pergamino)))
+            .border(3.dp, Cacao, RoundedCornerShape(12.dp))
+            .padding(horizontal = 11.dp, vertical = 7.dp)) {
+            Text(text, color = Cacao, fontWeight = FontWeight.ExtraBold,
+                fontSize = fontSize.sp, lineHeight = (fontSize * 1.25f).sp)
+        }
     }
 }
 
@@ -994,17 +1124,18 @@ private fun TopBar(
     progress: Progress, refresh: Int = 0, onBack: () -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth().height(52.dp)
+        Modifier.fillMaxWidth().height(48.dp)
             .background(Brush.verticalGradient(listOf(Color(0xF5181E29), Color(0xEB0B0E14))))
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        VoxelButton("◀ $backLabel", Piedra, Color(0xFF1B2230), Modifier.width(150.dp), 13) { onBack() }
+        VoxelButton("◀ $backLabel", Piedra, Color(0xFF1B2230), Modifier.width(138.dp), 12) { onBack() }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, color = Pergamino, fontFamily = DisplayFont,
-                fontWeight = FontWeight.Black, fontSize = 18.sp, maxLines = 1)
+                fontWeight = FontWeight.Black, fontSize = 16.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             if (chip != null) {
                 Box(Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF0D121A))
                     .border(2.dp, Oro, RoundedCornerShape(5.dp))
@@ -1023,9 +1154,9 @@ private fun FondoEscena(res: Int, velo: Float = 0.35f) {
         Image(painterResource(res), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         Box(Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(
-                Color(0xFF06080C).copy(alpha = velo + 0.25f),
-                Color(0xFF06080C).copy(alpha = velo * 0.4f),
-                Color(0xFF06080C).copy(alpha = velo + 0.35f)))))
+                Color(0xFF06080C).copy(alpha = velo * 0.85f),
+                Color(0xFF06080C).copy(alpha = velo * 0.22f),
+                Color(0xFF06080C).copy(alpha = velo))))
     }
 }
 
@@ -1130,14 +1261,16 @@ private fun InicioScreen(
     LaunchedEffect(refresh) {
         DianVoice.preload(progress, saludos.map { DianVoice.Line(it) })
     }
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compacto = maxHeight < 390.dp
         CampamentoCanvas(progress, refresh)
-        Row(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 10.dp)) {
             // 44% Dian junto a la fogata
             Box(Modifier.weight(0.44f).fillMaxHeight()) {
-                Globo(saludo, Modifier.align(Alignment.TopCenter).fillMaxWidth(0.92f))
+                Globo(saludo, Modifier.align(Alignment.TopCenter).fillMaxWidth(0.95f),
+                    fontSize = if (compacto) 12 else 13)
                 DianImg(R.drawable.dian_saludando_feliz,
-                    Modifier.align(Alignment.BottomCenter).fillMaxHeight(0.72f)
+                    Modifier.align(Alignment.BottomCenter).fillMaxHeight(if (compacto) 0.64f else 0.72f)
                         .clickable {
                             saludo = saludos.random()
                             Sounds.pop()
@@ -1150,7 +1283,7 @@ private fun InicioScreen(
                 verticalArrangement = Arrangement.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(46.dp).graphicsLayer { rotationZ = -6f }
+                    Box(Modifier.size(if (compacto) 38.dp else 46.dp).graphicsLayer { rotationZ = -6f }
                         .clip(RoundedCornerShape(8.dp))
                         .background(Brush.verticalGradient(listOf(Color(0xFFFF5F6D), RojoCorbata, Color(0xFF7F1212))))
                         .border(3.dp, Oro, RoundedCornerShape(8.dp)),
@@ -1165,29 +1298,32 @@ private fun InicioScreen(
                     }
                 }
                 Text("MULTIPLICAR!", fontFamily = DisplayFont, fontWeight = FontWeight.Black,
-                    fontSize = 52.sp, lineHeight = 50.sp, color = Oro,
-                    modifier = Modifier.offset(y = 3.dp))
+                    fontSize = if (compacto) 40.sp else 52.sp,
+                    lineHeight = if (compacto) 40.sp else 50.sp,
+                    style = TextStyle(
+                        brush = Brush.verticalGradient(
+                            listOf(Color(0xFFFFF3B0), Oro, Color(0xFFE85D04))),
+                        shadow = Shadow(Color(0xFF7F2B00), Offset(0f, 5f), 0f)
+                    ))
                 Text("✦ EL REINO DE LOS NÚMEROS ✦", color = FosforoBrillo,
                     fontWeight = FontWeight.Black, fontSize = 14.sp)
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(if (compacto) 6.dp else 10.dp))
                 HudStats(progress, refresh)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(if (compacto) 8.dp else 12.dp))
                 VoxelButton("▶ AVENTURA", Color(0xFF2BD98F), EsmeraldaOsc,
-                    Modifier.fillMaxWidth(0.92f), 26) { onAventura() }
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    VoxelButton("🗺️\nMAPA", Oro, Color(0xFFA86F00), Modifier.weight(1f), 12) { onMapa() }
-                    VoxelButton("📺\nSECRETO", ParryAzul, ParryOsc, Modifier.weight(1f), 12) { onSecreto() }
-                    VoxelButton("🏆\nBOTÍN", Furia, Color(0xFF9C2808), Modifier.weight(1f), 12) { onBotin() }
-                    VoxelButton("⚙️\nAJUSTES", PiedraClara, Color(0xFF232B38), Modifier.weight(1f), 12) { onAjustes() }
+                    Modifier.fillMaxWidth(0.92f), if (compacto) 23 else 26) { onAventura() }
+                Spacer(Modifier.height(9.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VoxelButton("🗺️ MAPA", Oro, Color(0xFFA86F00), Modifier.weight(1f), 12) { onMapa() }
+                    VoxelButton("📺 SECRETO", ParryAzul, ParryOsc, Modifier.weight(1f), 12) { onSecreto() }
+                    VoxelButton("🏆 BOTÍN", Furia, Color(0xFF9C2808), Modifier.weight(1f), 12) { onBotin() }
+                    VoxelButton("⚙️ AJUSTES", PiedraClara, Color(0xFF232B38), Modifier.weight(1f), 12) { onAjustes() }
                 }
             }
         }
-        VoxelButton("⚙️", Piedra, Color(0xFF1B2230),
-            Modifier.align(Alignment.TopEnd).padding(12.dp).width(52.dp), 20) { onAjustes() }
-        Text("v2.4.0 · Calabozo de Obsidiana y Fósforo",
-            color = Pergamino.copy(alpha = 0.55f), fontSize = 11.sp,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp))
+        Text("v2.4.1 · Calabozo de Obsidiana y Fósforo",
+            color = Pergamino.copy(alpha = 0.55f), fontSize = 10.sp,
+            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
     }
 }
 
@@ -1201,7 +1337,7 @@ private fun IntroScreen(progress: Progress, onTerminar: () -> Unit) {
     )
     val imagenes = listOf(R.drawable.dian_saludando_feliz,
         R.drawable.dian_encogido_sorpresa, R.drawable.dian_senalando_derecha_feliz)
-    LaunchedEffect(paso) { DianVoice.speak(progress, textos[paso]) }
+    LaunchedEffect(paso) { DianVoice.speakNow(progress, textos[paso]) }
     Box(Modifier.fillMaxSize()) {
         FondoEscena(R.drawable.escena_reino, 0.30f)
         Row(Modifier.fillMaxSize().padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1240,7 +1376,8 @@ private fun MapaScreen(
     var aviso by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().background(Abismo)) {
         TopBar("Campamento", "🗺️ Mapa del Reino", "TABLAS 2 – 10", progress, refresh) { onBack() }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val altoDiorama = maxHeight
             // Diorama arrastrable
             val scroll = rememberScrollState()
             Box(Modifier.fillMaxSize().horizontalScroll(scroll)) {
@@ -1279,7 +1416,8 @@ private fun MapaScreen(
                         val conquistado = progress.chispaEncendida(l.table)
                         Column(
                             Modifier.offset(x = (1900 * (0.05f + i * 0.1125f) - 34).dp,
-                                y = if (i % 2 == 0) 150.dp else 70.dp)
+                                y = if (i % 2 == 0)
+                                    (altoDiorama - 176.dp).coerceAtLeast(8.dp) else 10.dp)
                                 .width(110.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -1291,7 +1429,10 @@ private fun MapaScreen(
                                         if (sel == l.table) FosforoBrillo
                                         else if (conquistado) Oro else SombraDura,
                                         RoundedCornerShape(14.dp))
-                                    .clickable { sel = l.table; aviso = null; Sounds.tap() },
+                                    .clickable {
+                                        sel = l.table; aviso = null; Sounds.tap()
+                                        DianVoice.speak(progress, l.lore, l.tono)
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1316,8 +1457,8 @@ private fun MapaScreen(
             }
             // Tarjeta flotante derecha
             PanelPiedra(Modifier.align(Alignment.TopEnd)
-                .padding(top = 10.dp, end = 10.dp, bottom = 52.dp)
-                .fillMaxWidth(0.36f).fillMaxHeight()) {
+                .padding(top = 8.dp, end = 8.dp, bottom = 54.dp)
+                .fillMaxWidth(0.35f).fillMaxHeight(), fillHeight = true) {
                 Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically,
@@ -1387,7 +1528,10 @@ private fun MapaScreen(
                             else -> Piedra
                         })
                         .border(2.dp, if (done) Oro else SombraDura, RoundedCornerShape(5.dp))
-                        .clickable { sel = l.table; aviso = null; Sounds.tap() },
+                        .clickable {
+                            sel = l.table; aviso = null; Sounds.tap()
+                            DianVoice.speak(progress, l.lore, l.tono)
+                        },
                         contentAlignment = Alignment.Center) {
                         Text("×${l.table}", fontFamily = DisplayFont, fontWeight = FontWeight.Black,
                             fontSize = 13.sp,
@@ -1432,10 +1576,11 @@ private fun BandejaPuntitos(a: Int, b: Int, resaltado: Int = -1, modifier: Modif
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             val cols = minOf(a, 5)
+                            val dot = when { a * b > 60 -> 7.dp; a * b > 36 -> 8.dp; else -> 10.dp }
                             (0 until a).chunked(cols).forEach { dots ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                     dots.forEach {
-                                        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp))
+                                        Box(Modifier.size(dot).clip(RoundedCornerShape(3.dp))
                                             .background(Brush.radialGradient(
                                                 listOf(Color(0xFFDFF7FF), MultA)))
                                             .border(1.dp, Color(0xFF062133), RoundedCornerShape(3.dp)))
@@ -1449,13 +1594,18 @@ private fun BandejaPuntitos(a: Int, b: Int, resaltado: Int = -1, modifier: Modif
                 }
             }
             Text(List(b) { "$a" }.joinToString(" + ") + " = ${a * b}",
-                color = Pergamino, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                color = Pergamino, fontWeight = FontWeight.ExtraBold,
+                fontSize = if (b > 6) 11.sp else 13.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun PizarraCRT(a: Int, b: Int, mostrarResultado: Boolean = false, modifier: Modifier = Modifier) {
+private fun PizarraCRT(
+    a: Int, b: Int, mostrarResultado: Boolean = false,
+    modifier: Modifier = Modifier, fontSize: Int = 34, etiquetas: Boolean = true
+) {
     Column(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFF0E1718))
         .border(3.dp, Color(0xFFC7B48D), RoundedCornerShape(10.dp))
         .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1466,10 +1616,15 @@ private fun PizarraCRT(a: Int, b: Int, mostrarResultado: Boolean = false, modifi
             withStyle(SpanStyle(color = MultB)) { append("$b") }
             append(if (mostrarResultado) " = ${a * b}" else " = ?")
         }, color = Color(0xFFFFFEF6), fontFamily = DisplayFont,
-            fontWeight = FontWeight.Black, fontSize = 40.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("● multiplicando (se suma)", color = MultA, fontSize = 10.sp, fontWeight = FontWeight.Black)
-            Text("● multiplicador (veces)", color = MultB, fontSize = 10.sp, fontWeight = FontWeight.Black)
+            fontWeight = FontWeight.Black, fontSize = fontSize.sp,
+            lineHeight = (fontSize * 1.05f).sp, maxLines = 1)
+        if (etiquetas) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("● multiplicando (se suma)", color = MultA, fontSize = 9.sp,
+                    fontWeight = FontWeight.Black, maxLines = 1)
+                Text("● multiplicador (veces)", color = MultB, fontSize = 9.sp,
+                    fontWeight = FontWeight.Black, maxLines = 1)
+            }
         }
     }
 }
@@ -1484,7 +1639,7 @@ private fun OpcionBloque(
         2 -> Color(0xFFFF9982) to Color(0xFF7C1F14)
         else -> PiedraClara to Color(0xFF232B38)
     }
-    VoxelButton("$valor", top, bottom, modifier.fillMaxHeight(), 34) { onClick() }
+    VoxelButton("$valor", top, bottom, modifier, 32, fillHeight = true) { onClick() }
 }
 
 // ------------------------------ 3. Misión ----------------------------------
@@ -1511,8 +1666,11 @@ private fun MisionScreen(
     val lugar = table?.let { lugarDe(it) }
 
     LaunchedEffect(idx) {
-        answered = null; showHint = false; resaltado = -1
         globo = "A ver, campeón: ¿cuánto es $a por $b? El $a se suma $b veces."
+        if (idx == 0 && lugar != null) {
+            // Lore del lugar primero, luego la pregunta, sin encimarse.
+            DianVoice.speak(progress, lugar.lore, lugar.tono)
+        }
         DianVoice.speak(progress, globo, lugar?.tono ?: "alegre y cálido")
         // precarga la siguiente pregunta
         if (idx + 1 < total) {
@@ -1549,8 +1707,8 @@ private fun MisionScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 // 47% izquierda
                 Column(Modifier.weight(0.47f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PanelPiedra(Modifier.weight(1f)) {
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PanelPiedra(Modifier.weight(1f), fillHeight = true) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             PizarraCRT(a, b, answered != null, Modifier.fillMaxWidth())
                             if (showHint || answered != null) {
@@ -1574,21 +1732,21 @@ private fun MisionScreen(
                             answered != null -> R.drawable.dian_encogido_sorpresa
                             showHint -> R.drawable.dian_senalando_izquierda_idea
                             else -> R.drawable.dian_neutra_curiosidad
-                        }, Modifier.width(92.dp).height(84.dp))
-                        Globo(globo, Modifier.weight(1f))
+                        }, Modifier.width(78.dp).height(72.dp))
+                        Globo(globo, Modifier.weight(1f), fontSize = 12)
                     }
                 }
                 // 53% derecha
-                PanelPiedra(Modifier.weight(0.53f).fillMaxHeight()) {
-                    Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PanelPiedra(Modifier.weight(0.53f).fillMaxHeight(), fillHeight = true) {
+                    Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("$idx / $total runas", color = OroLuz,
+                            Text("${idx + 1} / $total runas", color = OroLuz,
                                 fontWeight = FontWeight.Black, fontSize = 12.sp)
                             Box(Modifier.weight(1f).height(22.dp).clip(RoundedCornerShape(6.dp))
                                 .background(Color(0xFF0B0E14)).border(3.dp, SombraDura, RoundedCornerShape(6.dp))) {
                                 Box(Modifier.fillMaxHeight()
-                                    .fillMaxWidth(idx.toFloat() / total)
+                                    .fillMaxWidth((idx + if (answered != null) 1 else 0).toFloat() / total)
                                     .background(Brush.horizontalGradient(
                                         listOf(EsmeraldaOsc, Esmeralda, FosforoBrillo))))
                             }
@@ -1610,8 +1768,11 @@ private fun MisionScreen(
                         }
                         if (answered != null) {
                             VoxelButton(if (idx + 1 < total) "▶ SIGUIENTE" else "🏆 TERMINAR MISIÓN",
-                                Color(0xFF2BD98F), EsmeraldaOsc, Modifier.fillMaxWidth(), 18) {
-                                if (idx + 1 < total) idx++ else {
+                                Color(0xFF2BD98F), EsmeraldaOsc, Modifier.fillMaxWidth(), 17) {
+                                if (idx + 1 < total) {
+                                    // Reset síncrono: sin flash de colores de la anterior.
+                                    answered = null; showHint = false; resaltado = -1; idx++
+                                } else {
                                     if (table != null) {
                                         progress.completarMision(table)
                                         val stars = when { correct >= 6 -> 3; correct >= 5 -> 2; correct >= 3 -> 1; else -> 1 }
@@ -1692,7 +1853,19 @@ private fun BatallaScreen(
 
     LaunchedEffect(Unit) {
         DianVoice.speak(progress, toast, lugar.tono)
-        DianVoice.preload(progress, Felicitaciones.map { DianVoice.Line(it, lugar.tono) })
+    }
+    LaunchedEffect(pregunta) {
+        // Dian dice qué multiplicación se está resolviendo en cada golpe.
+        DianVoice.speak(progress, "¿Cuánto es $a por $b, campeón?", lugar.tono)
+    }
+    LaunchedEffect(reloj) {
+        if (reloj == 0 && hp > 0) {
+            // Sin estrés: el reloj no castiga, regala la pista y sigue.
+            pista = List(b) { "$a" }.joinToString(" + ") + " = ?"
+            toast = "¡Sin prisa, campeón! Te regalo la pista de suma y seguimos."
+            DianVoice.speakNow(progress, toast, lugar.tono)
+            reloj = 60
+        }
     }
     LaunchedEffect(reloj, answered) {
         if (reloj > 0 && answered == null && hp > 0) {
@@ -1736,6 +1909,7 @@ private fun BatallaScreen(
 
     fun responder(v: Int) {
         if (answered != null || hp <= 0) return
+        teleActivo = false
         answered = v; totalResp++
         if (v == a * b) {
             correct++; combo++
@@ -1819,7 +1993,7 @@ private fun BatallaScreen(
             // Arena
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 Globo(toast, Modifier.align(Alignment.TopStart)
-                    .padding(start = 18.dp, top = 6.dp).fillMaxWidth(0.34f))
+                    .padding(start = 14.dp, top = 4.dp).fillMaxWidth(0.31f), fontSize = 12)
                 if (combo >= 2) {
                     Text("🔥 COMBO ×$combo", color = OroLuz, fontFamily = DisplayFont,
                         fontWeight = FontWeight.Black, fontSize = 20.sp,
@@ -1831,15 +2005,16 @@ private fun BatallaScreen(
                     answered != null -> R.drawable.dian_encogido_sorpresa
                     else -> R.drawable.dian_neutra_curiosidad
                 }, Modifier.align(Alignment.BottomStart)
-                    .padding(start = 48.dp).fillMaxHeight(0.92f).width(170.dp))
+                    .padding(start = 40.dp).fillMaxHeight(0.88f).width(148.dp))
                 // Jefe derecha
                 Column(Modifier.align(Alignment.BottomEnd).padding(end = 70.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    dmgPop?.let {
+                        dmgPop?.let {
                         Text(it, color = OroLuz, fontFamily = DisplayFont,
-                            fontWeight = FontWeight.Black, fontSize = 30.sp)
+                            fontWeight = FontWeight.Black, fontSize = 24.sp)
                     }
-                    Text(lugar.enemigoEmoji, fontSize = if (fase2) 118.sp else 104.sp)
+                    Text(lugar.enemigoEmoji, fontSize = if (fase2) 96.sp else 86.sp,
+                        lineHeight = if (fase2) 100.sp else 90.sp)
                     if (stagger) Text("💫💫💫", fontSize = 22.sp)
                     Text(lugar.enemigo, color = Pergamino, fontWeight = FontWeight.Black, fontSize = 13.sp)
                 }
@@ -1881,11 +2056,11 @@ private fun BatallaScreen(
                 }
             }
             // Deck inferior 31/27/42
-            Row(Modifier.fillMaxWidth()
+            Row(Modifier.fillMaxWidth().height(136.dp)
                 .background(Brush.verticalGradient(listOf(Color(0xF0141922), Color(0xFA080A0F))))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(Modifier.weight(0.31f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.weight(0.31f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("💚 ÁNIMO", color = Color(0xFF6CF0B8), fontWeight = FontWeight.Black, fontSize = 11.sp)
@@ -1900,8 +2075,8 @@ private fun BatallaScreen(
                         Box(Modifier.fillMaxHeight().fillMaxWidth(furia / 100f)
                             .background(Brush.horizontalGradient(listOf(Color(0xFFB82908), Furia, Oro))))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        VoxelButton("🛡️\nPARRY", ParryAzul, ParryOsc, Modifier.weight(1f), 10) {
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        VoxelButton("🛡️\nPARRY", ParryAzul, ParryOsc, Modifier.weight(1f), 10, fillHeight = true) {
                             if (teleActivo) {
                                 val perfecto = teleProgreso in 0.72f..1f
                                 teleActivo = false
@@ -1924,7 +2099,7 @@ private fun BatallaScreen(
                                 toast = "Espera el aro del jefe, campeón: ¡parry cuando llegue al verde!"
                             }
                         }
-                        VoxelButton("💨\nESQUIVA", PiedraClara, Color(0xFF232B38), Modifier.weight(1f), 10) {
+                        VoxelButton("💨\nESQUIVA", PiedraClara, Color(0xFF232B38), Modifier.weight(1f), 10, fillHeight = true) {
                             if (teleActivo) {
                                 teleActivo = false; Sounds.esquiva()
                                 toast = "¡Qué rol tan fino! Ni te tocó."
@@ -1933,33 +2108,37 @@ private fun BatallaScreen(
                         }
                         VoxelButton("🔥\nFURIA ${if (furiaCargas > 0) "×$furiaCargas" else "$furia%"}",
                             Furia, Color(0xFF9C2808), Modifier.weight(1f), 10,
-                            enabled = furia >= 100) {
+                            enabled = furia >= 100, fillHeight = true) {
                             furia = 0; furiaCargas = 2; Sounds.furia()
                             toast = "¡¡FURIA DEL FÓSFORO ACTIVADA!! ¡GOLPES ×2!"
                             DianVoice.speakNow(progress, toast, lugar.tono)
                         }
                         VoxelButton("🧪\nESTUS $estus", Color(0xFF2BD98F), EsmeraldaOsc,
-                            Modifier.weight(1f), 10, enabled = estus > 0 && animo < 100) {
+                            Modifier.weight(1f), 10, enabled = estus > 0 && animo < 100,
+                            fillHeight = true) {
                             estus--; animo = minOf(100, animo + 45); Sounds.estus()
                             toast = "¡Batería cargada al máximo! ¡A darle!"
                             DianVoice.speakNow(progress, toast, lugar.tono)
                         }
                     }
                 }
-                Column(Modifier.weight(0.27f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PizarraCRT(a, b, answered != null, Modifier.fillMaxWidth())
-                    VoxelButton(pista, Piedra, Color(0xFF1B2230), Modifier.fillMaxWidth(), 11) {
-                        pista = List(b) { "$a" }.joinToString(" + ") + " = ?"
-                        Sounds.hint()
-                    }
+                Column(Modifier.weight(0.27f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PizarraCRT(a, b, answered != null, Modifier.fillMaxWidth(),
+                        fontSize = 27, etiquetas = false)
                     if (answered != null && hp > 0) {
                         VoxelButton("▶ SIGUIENTE GOLPE", Color(0xFF2BD98F), EsmeraldaOsc,
-                            Modifier.fillMaxWidth(), 14) {
+                            Modifier.fillMaxWidth().weight(1f), 14, fillHeight = true) {
                             answered = null; dmgPop = null; pista = "👀 Pista de suma"; pregunta++
+                        }
+                    } else {
+                        VoxelButton(pista, Piedra, Color(0xFF1B2230),
+                            Modifier.fillMaxWidth().weight(1f), 11, fillHeight = true) {
+                            pista = List(b) { "$a" }.joinToString(" + ") + " = ?"
+                            Sounds.hint()
                         }
                     }
                 }
-                Column(Modifier.weight(0.42f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(0.42f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     opciones.chunked(2).forEach { fila ->
                         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             fila.forEach { v ->
@@ -2012,12 +2191,13 @@ private fun CelebracionScreen(
                 horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Column(Modifier.weight(0.38f), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DianImg(R.drawable.dian_saludando_encanto, Modifier.fillMaxHeight(0.62f))
-                    Globo(globo, Modifier.fillMaxWidth())
+                    DianImg(R.drawable.dian_saludando_encanto, Modifier.fillMaxHeight(0.55f))
+                    Globo(globo, Modifier.fillMaxWidth(), fontSize = 12)
                 }
-                PanelPiedra(Modifier.weight(0.62f)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PanelPiedra(Modifier.weight(0.62f).fillMaxHeight(), fillHeight = true) {
+                    Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.clip(RoundedCornerShape(8.dp))
                             .background(Brush.verticalGradient(listOf(JefeRojo, JefeOsc)))
                             .border(3.dp, SombraDura, RoundedCornerShape(8.dp))
@@ -2025,8 +2205,9 @@ private fun CelebracionScreen(
                             Text(cinta, color = Color.White, fontFamily = DisplayFont,
                                 fontWeight = FontWeight.Black, fontSize = 20.sp)
                         }
-                        Text("⭐".repeat(stars) + "☆".repeat(3 - stars), fontSize = 44.sp)
-                        Text("🎁", fontSize = 64.sp,
+                        Text("⭐".repeat(stars) + "☆".repeat(3 - stars), fontSize = 36.sp,
+                            lineHeight = 38.sp)
+                        Text("🎁", fontSize = 48.sp, lineHeight = 50.sp,
                             modifier = Modifier.clickable { Sounds.cofre() })
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("${s.correct}/${s.total}" to "aciertos",
@@ -2075,6 +2256,7 @@ private fun SecretoScreen(progress: Progress, onBack: () -> Unit) {
         mutableStateOf("El celeste es el multiplicando, el que se suma. " +
             "El rosa es el multiplicador: cuántas veces se suma.")
     }
+    LaunchedEffect(Unit) { DianVoice.speak(progress, globo) }
     LaunchedEffect(a, b) {
         for (g in 0 until b) { resaltado = g; Sounds.contar(g); delay(380) }
         resaltado = -1
@@ -2085,8 +2267,9 @@ private fun SecretoScreen(progress: Progress, onBack: () -> Unit) {
             TopBar("Campamento", "📺 El Secreto de Dian", "FORJA MÁGICA", progress) { onBack() }
             Row(Modifier.weight(1f).fillMaxWidth().padding(14.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                PanelPiedra(Modifier.weight(0.44f).fillMaxHeight()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PanelPiedra(Modifier.weight(0.44f).fillMaxHeight(), fillHeight = true) {
+                    Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         PizarraCRT(a, b, true, Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Stepper("Multiplicando (a)", MultA, a, Modifier.weight(1f)) {
@@ -2105,13 +2288,13 @@ private fun SecretoScreen(progress: Progress, onBack: () -> Unit) {
                         Row(verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             DianImg(R.drawable.dian_presentando_analitica,
-                                Modifier.width(92.dp).height(84.dp))
-                            Globo(globo, Modifier.weight(1f))
+                                Modifier.width(78.dp).height(72.dp))
+                            Globo(globo, Modifier.weight(1f), fontSize = 12)
                         }
                     }
                 }
-                PanelPiedra(Modifier.weight(0.56f).fillMaxHeight()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PanelPiedra(Modifier.weight(0.56f).fillMaxHeight(), fillHeight = true) {
+                    Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("✦ Bandeja de Bloques Rúnicos", color = OroLuz,
                             fontFamily = DisplayFont, fontWeight = FontWeight.Black, fontSize = 16.sp)
                         BandejaPuntitos(a, b, resaltado, Modifier.fillMaxWidth().weight(1f))
@@ -2152,8 +2335,9 @@ private fun BotinScreen(progress: Progress, onBack: () -> Unit) {
             TopBar("Campamento", "🏆 Armería y Chispas", null, progress, refresh) { onBack() }
             Row(Modifier.weight(1f).fillMaxWidth().padding(14.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                PanelPiedra(Modifier.weight(0.36f).fillMaxHeight()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                PanelPiedra(Modifier.weight(0.36f).fillMaxHeight(), fillHeight = true) {
+                    Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("VISTA PREVIA DE DIAN", color = OroLuz,
                             fontWeight = FontWeight.Black, fontSize = 11.sp)
@@ -2189,8 +2373,8 @@ private fun BotinScreen(progress: Progress, onBack: () -> Unit) {
                             }
                         }
                     }
-                    PanelPiedra(Modifier.fillMaxWidth().weight(1f)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PanelPiedra(Modifier.fillMaxWidth().weight(1f), fillHeight = true) {
+                        Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("⚔️ Hojas y Escudos Rúnicos (por Coronas)", color = OroLuz,
                                 fontFamily = DisplayFont, fontWeight = FontWeight.Black, fontSize = 15.sp)
                             Skins.chunked(2).forEach { fila ->
@@ -2255,8 +2439,8 @@ private fun AjustesScreen(progress: Progress, onBack: () -> Unit, onReiniciado: 
             TopBar("Campamento", "⚙️ Ajustes del Calabozo", null, progress) { onBack() }
             Row(Modifier.weight(1f).fillMaxWidth().padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                PanelPiedra(Modifier.weight(1f).fillMaxHeight()) {
-                    Column(Modifier.verticalScroll(rememberScrollState()),
+                PanelPiedra(Modifier.weight(1f).fillMaxHeight(), fillHeight = true) {
+                    Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ToggleRuna("🔊 Sonidos y clangs de combate", sonido) {
                             sonido = it; progress.soundEnabled = it; Sounds.enabled = it
@@ -2273,6 +2457,8 @@ private fun AjustesScreen(progress: Progress, onBack: () -> Unit, onReiniciado: 
                             Modifier.fillMaxWidth(), 15) {
                             if (progress.geminiApiKey.isBlank()) {
                                 mensaje = "Pega primero la llave de Gemini (solo adultos) y guarda."
+                            } else if (!progress.voiceEnabled) {
+                                mensaje = "La voz está apagada en el interruptor de arriba."
                             } else {
                                 mensaje = "Dian está saludando… si no se oye, revisa internet y la llave."
                                 DianVoice.speakNow(progress,
@@ -2302,8 +2488,8 @@ private fun AjustesScreen(progress: Progress, onBack: () -> Unit, onReiniciado: 
                         }
                     }
                 }
-                PanelPiedra(Modifier.weight(1f).fillMaxHeight()) {
-                    Column(Modifier.verticalScroll(rememberScrollState()),
+                PanelPiedra(Modifier.weight(1f).fillMaxHeight(), fillHeight = true) {
+                    Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Text("🔑 Llave API de Gemini (solo adultos)", color = OroLuz,
                             fontFamily = DisplayFont, fontWeight = FontWeight.Black, fontSize = 16.sp)
@@ -2313,8 +2499,17 @@ private fun AjustesScreen(progress: Progress, onBack: () -> Unit, onReiniciado: 
                             color = Color(0xFFC7D3E3), fontSize = 12.sp, lineHeight = 16.sp)
                         OutlinedTextField(
                             value = llave, onValueChange = { llave = it },
-                            placeholder = { Text("Pega aquí la llave…") },
-                            singleLine = true, modifier = Modifier.fillMaxWidth()
+                            placeholder = { Text("Pega aquí la llave…", color = Color(0xFF8A95A8)) },
+                            singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Pergamino,
+                                unfocusedTextColor = Pergamino,
+                                focusedContainerColor = Color(0xFF0E131C),
+                                unfocusedContainerColor = Color(0xFF0E131C),
+                                cursorColor = Fosforo,
+                                focusedBorderColor = Fosforo,
+                                unfocusedBorderColor = PiedraClara
+                            )
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             VoxelButton("💾 Guardar llave", Color(0xFF2BD98F), EsmeraldaOsc,
@@ -2333,10 +2528,10 @@ private fun AjustesScreen(progress: Progress, onBack: () -> Unit, onReiniciado: 
                         Row(verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             DianImg(R.drawable.dian_pensando_analitica,
-                                Modifier.width(92.dp).height(84.dp))
+                                Modifier.width(78.dp).height(72.dp))
                             Globo("¡Biiip! Aquí un adulto ajusta mi equipo. " +
                                 "En batalla toca PARRY cuando el aro llegue al verde.",
-                                Modifier.weight(1f))
+                                Modifier.weight(1f), fontSize = 12)
                         }
                     }
                 }
