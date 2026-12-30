@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Estrella grande -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,20 L60.6,37.4 L79,38.2 L64.6,49.6 L69.2,67.4 L54,57.4 L38.8,67.4 L43.4,49.6 L29,38.2 L47.4,37.4 Z" />
+    <!-- Signo por, abajo a la derecha -->
+    <path
+        android:fillColor="#023047"
+        android:pathData="M66,66 l6,-6 6,6 6,-6 5,5 -6,6 6,6 -5,5 -6,-6 -6,6 -5,-5 6,-6 z" />
+    <!-- Puntitos de grupos -->
+    <path
+        android:fillColor="#219EBC"
+        android:pathData="M28,72 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <path
+        android:fillColor="#8ECAE6"
+        android:pathData="M42,80 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+</vector>

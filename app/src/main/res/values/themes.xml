@@ -1,0 +1,12 @@
+<resources>
+    <color name="tablas_window_background">#FFF6E9</color>
+
+    <style name="Theme.Tablas" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/tablas_window_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
