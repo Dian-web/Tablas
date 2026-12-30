@@ -24,8 +24,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,17 +59,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import com.tablas.R
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +89,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -89,32 +101,68 @@ import kotlin.random.Random
 // es opcional: sin llave o sin internet, la app funciona igual en local.
 // ---------------------------------------------------------------------------
 
-// Dirección de arte v2.2.0 «Taller de Cartón y Fósforo»: crema CRT, cacao,
-// rojo corbata y dorado chispa. Bordes gruesos y sombras duras, sin blur.
-private val Cacao = Color(0xFF3B2416)
-private val CacaoOscuro = Color(0xFF241407)
-private val CremaCRT = Color(0xFFF6E7C8)
-private val Papel = Color(0xFFFFF3D6)
-private val RojoCorbata = Color(0xFFC1272D)
-private val DoradoChispa = Color(0xFFF2B705)
-private val VerdeTaller = Color(0xFF3E7C4F)
-private val AzulCRT = Color(0xFF1D6F77)
-private val PizarraCRT = Color(0xFF102A2E)
+// Dirección de arte v2.3.0 «Edición Calabozo» (rediseño Dungeons de Gemini,
+// adaptado a vertical): obsidiana y basalto, pergamino rúnico legible,
+// fósforo CRT, esmeralda, oro, furia y carmesí de jefe. Botones voxel con
+// bisel y sombra dura; paneles de piedra y pergamino, sin blur en vivo
+// (Android 12 del realme): el «cristal» sigue siendo la escena borrosa
+// pre-renderizada tras el pergamino.
+private val Obsidiana = Color(0xFF0B0E14)
+private val Abismo = Color(0xFF06080C)
+private val Basalto = Color(0xFF171C25)
+private val Pizarra = Color(0xFF222936)
+private val Piedra = Color(0xFF2F394A)
+private val PiedraClara = Color(0xFF445269)
+private val BordePiedra = Color(0xFF556680)
+private val SombraDura = Color(0xFF05070A)
+private val Pergamino = Color(0xFFF4EAD2)
+private val PergaminoSombra = Color(0xFFD8C49C)
+private val Fosforo = Color(0xFF48E5C2)
+private val FosforoBrillo = Color(0xFF8AFFDF)
+private val Esmeralda = Color(0xFF22C583)
+private val EsmeraldaOsc = Color(0xFF11754C)
+private val Oro = Color(0xFFFFC82E)
+private val OroLuz = Color(0xFFFFF0A8)
+private val Furia = Color(0xFFFF5722)
+private val FuriaLuz = Color(0xFFFFAA75)
+private val JefeRojo = Color(0xFFD93848)
+private val JefeOsc = Color(0xFF72131D)
+private val JefeLag = Color(0xFFFFE5A3)
+private val ParryAzul = Color(0xFF48D1FF)
+private val ParryOsc = Color(0xFF0E6F99)
+// Colores pedagógicos de «a sumado b veces»: a celeste, b rosa. Sobre
+// pergamino se usan las variantes oscuras para que se lean bien.
+private val MultA = Color(0xFF57C4FF)
+private val MultAOsc = Color(0xFF0E6F99)
+private val MultB = Color(0xFFFF7CA8)
+private val MultBOsc = Color(0xFFC2185B)
+
+// Alias históricos remapeados a la paleta del calabozo: todas las
+// pantallas heredan el rediseño sin perder legibilidad.
+private val Cacao = Color(0xFF221712)
+private val CacaoOscuro = SombraDura
+private val CremaCRT = Color(0xFFEFE3C8)
+private val Papel = Pergamino
+private val RojoCorbata = Color(0xFFD62828)
+private val DoradoChispa = Oro
+private val VerdeTaller = EsmeraldaOsc
+private val AzulCRT = ParryOsc
+private val PizarraCRT = Basalto
 private val Ink = Cacao
 private val Cream = Papel
-private val SoftBlue = Color(0xFF9FC6C0)
-private val Blue = AzulCRT
-private val Amber = DoradoChispa
-private val Orange = Color(0xFFD97B29)
-private val Green = VerdeTaller
-private val Pink = Color(0xFFD1495B)
-private val Purple = Color(0xFF6C4A7A)
-private val RedSoft = RojoCorbata
+private val SoftBlue = Fosforo
+private val Blue = MultAOsc
+private val Amber = Oro
+private val Orange = Color(0xFFD96C27)
+private val Green = EsmeraldaOsc
+private val Pink = MultBOsc
+private val Purple = Color(0xFF7B3FA0)
+private val RedSoft = JefeRojo
 
 private val TableColors = listOf(
-    Color(0xFF3E7C4F), Color(0xFFD97B29), Color(0xFF8A5A2B), Color(0xFF1D6F77),
-    Color(0xFF5B7C3A), Color(0xFFC98A1B), Color(0xFF355C96), Color(0xFFA63D2A),
-    Color(0xFFB8860B)
+    Color(0xFF1E8A5A), Color(0xFFD96C27), Color(0xFF2E7FB8), Color(0xFF0F8A7D),
+    Color(0xFF3E7CB1), Color(0xFFB8860B), Color(0xFF7B3FA0), Color(0xFFC24A24),
+    Color(0xFFA86F00)
 )
 
 private fun objetoLugar(table: Int): String = when (table) {
@@ -290,6 +338,137 @@ private object Sounds {
     fun star() = playNotes(listOf(1318.5 to 120, 1567.98 to 200))
     fun hit() = playNotes(listOf(392.0 to 70, 196.0 to 160, 880.0 to 120))
     fun block() = playNotes(listOf(220.0 to 120, 220.0 to 160))
+
+    // --- Sonidos del calabozo (portados del motor-audio de Gemini) ---
+    // Mezcla tonos con ruido filtrado a mano: piedra, espada, clang.
+    private fun playFx(
+        durMs: Int,
+        tones: List<Triple<Double, Int, Double>>, // frec, inicio ms, volumen
+        noiseVol: Double = 0.0,
+        noiseSmooth: Double = 0.25
+    ) {
+        Thread {
+            try {
+                val sampleRate = 44100
+                val totalSamples = sampleRate * durMs / 1000
+                val buffer = ShortArray(totalSamples)
+                var smoothed = 0.0
+                for (i in 0 until totalSamples) {
+                    val ms = i * 1000 / sampleRate
+                    var sample = 0.0
+                    for ((freq, startMs, vol) in tones) {
+                        if (ms >= startMs) {
+                            val t = (ms - startMs) / 1000.0
+                            val decay = kotlin.math.exp(-t * 9.0)
+                            sample += sin(2 * PI * freq * t) * decay * vol
+                            sample += sin(4 * PI * freq * t) * decay * vol * 0.3
+                        }
+                    }
+                    if (noiseVol > 0) {
+                        val raw = Random.nextDouble(-1.0, 1.0)
+                        smoothed += noiseSmooth * (raw - smoothed)
+                        val env = sin(PI * i / totalSamples.coerceAtLeast(1))
+                        sample += smoothed * env * noiseVol
+                    }
+                    buffer[i] = (sample.coerceIn(-1.0, 1.0) * Short.MAX_VALUE * 0.8)
+                        .toInt().toShort()
+                }
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setSampleRate(sampleRate)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(buffer.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(buffer, 0, buffer.size)
+                track.play()
+                Thread.sleep(durMs.toLong() + 80)
+                track.release()
+            } catch (_: Exception) {
+                // Silencio amable si el audio falla.
+            }
+        }.start()
+    }
+
+    /** Clic de bloque de piedra tallada. */
+    fun piedra() = playFx(110, listOf(Triple(165.0, 0, 0.35), Triple(92.0, 10, 0.3)),
+        noiseVol = 0.35, noiseSmooth = 0.18)
+
+    /** Tajo de espada rúnica (crítico = más brillo y golpe grave). */
+    fun espada(critico: Boolean = false) = playFx(
+        if (critico) 420 else 300,
+        listOf(
+            Triple(if (critico) 220.0 else 180.0, 0, 0.4),
+            Triple(if (critico) 660.0 else 440.0, 20, 0.22),
+            Triple(88.0, 0, if (critico) 0.5 else 0.25)
+        ),
+        noiseVol = if (critico) 0.7 else 0.5, noiseSmooth = 0.55
+    )
+
+    /** ¡CLANG! Parry perfecto estilo Sekiro. */
+    fun parryClang() = playFx(
+        620,
+        listOf(
+            Triple(987.0, 0, 0.42), Triple(1480.0, 0, 0.34),
+            Triple(2217.0, 0, 0.18), Triple(740.0, 30, 0.2)
+        ),
+        noiseVol = 0.4, noiseSmooth = 0.8
+    )
+
+    fun esquiva() = playFx(260, listOf(Triple(320.0, 0, 0.25), Triple(180.0, 60, 0.2)),
+        noiseVol = 0.4, noiseSmooth = 0.3)
+
+    fun posturaRota() = playFx(
+        560,
+        listOf(Triple(110.0, 0, 0.5), Triple(587.0, 30, 0.3), Triple(880.0, 80, 0.3)),
+        noiseVol = 0.45, noiseSmooth = 0.4
+    )
+
+    fun remate() = playFx(
+        700,
+        listOf(
+            Triple(90.0, 0, 0.6), Triple(440.0, 40, 0.3),
+            Triple(880.0, 160, 0.32), Triple(1318.0, 240, 0.22)
+        ),
+        noiseVol = 0.6, noiseSmooth = 0.35
+    )
+
+    fun furia() = playFx(
+        650,
+        listOf(Triple(65.0, 0, 0.55), Triple(130.0, 50, 0.35), Triple(196.0, 120, 0.3)),
+        noiseVol = 0.4, noiseSmooth = 0.15
+    )
+
+    fun estus() = playNotes(listOf(440.0 to 130, 660.0 to 150, 880.0 to 240))
+
+    fun telegrafo() = playNotes(listOf(540.0 to 120, 720.0 to 140))
+
+    fun rescate() = playNotes(listOf(523.25 to 160, 659.25 to 160, 783.99 to 320))
+
+    fun cofre() = playFx(
+        750,
+        listOf(
+            Triple(523.0, 0, 0.3), Triple(659.0, 90, 0.3),
+            Triple(784.0, 180, 0.3), Triple(1046.0, 270, 0.34)
+        ),
+        noiseVol = 0.18, noiseSmooth = 0.7
+    )
+
+    /** Nota al contar cada grupo de puntitos, sube por la escala. */
+    fun contar(indice: Int) {
+        val escala = listOf(261.63, 293.66, 329.63, 349.23, 392.0, 440.0, 493.88, 523.25, 587.33, 659.25)
+        playNotes(listOf(escala[indice % escala.size] to 150))
+    }
 }
 
 // ------------------------------ Progreso -----------------------------------
@@ -342,7 +521,69 @@ private class Progress(context: Context) {
     var voiceEnabled: Boolean
         get() = prefs.getBoolean("voice_enabled", true)
         set(value) = prefs.edit().putBoolean("voice_enabled", value).apply()
+
+    // Coronas del botín: una por cada chispa encendida (máx. 9), como en
+    // el rediseño. Desbloquean las skins de espada/escudo de Dian.
+    fun coronas(): Int = totalChispas()
+
+    var skinEquipada: String
+        get() = prefs.getString("skin_equipada", "fosforo") ?: "fosforo"
+        set(value) = prefs.edit().putString("skin_equipada", value).apply()
+
+    /**
+     * Reiniciar el juego (pedido de Diego, solo adultos): borra progreso,
+     * estrellitas, chispas, coronas (derivan de las chispas), misión,
+     * intro vista y skin equipada. NO toca la llave de Gemini ni el
+     * interruptor de voz: esas dos claves ni se nombran aquí.
+     */
+    fun reiniciarJuego() {
+        val editor = prefs.edit()
+        for (table in 2..10) {
+            editor.remove("best_$table")
+            editor.remove("chispa_$table")
+            editor.remove("mision_$table")
+        }
+        editor.remove("best_reto")
+        editor.remove("intro_vista")
+        editor.remove("skin_equipada")
+        editor.apply()
+    }
 }
+
+// ------------------------- Botín: skins de Dian ----------------------------
+// Las coronas desbloquean 4 apariencias de espada/escudo rúnico.
+
+private data class Skin(
+    val id: String,
+    val nombre: String,
+    val desc: String,
+    val coronasReq: Int,
+    val hoja: Color,
+    val brillo: Color,
+    val escudo: Color
+)
+
+private val Skins = listOf(
+    Skin(
+        "fosforo", "Hierro y Fósforo", "Tu hoja inicial encendida por la amistad.",
+        0, Fosforo, Color(0xFFB8FFF0), Color(0xFF38A38C)
+    ),
+    Skin(
+        "esmeralda", "Filo Esmeralda", "Tallada en los bosques del Dos y el Cinco.",
+        2, Esmeralda, Color(0xFFA6FFD9), Color(0xFF178759)
+    ),
+    Skin(
+        "solar", "Hoja de Oro Solar", "Forjada con coronas del desierto y el diez.",
+        5, Oro, Color(0xFFFFF5B8), Color(0xFFC48400)
+    ),
+    Skin(
+        "neon", "Obsidiana Neón", "Leyenda secreta de la Ciudad de las Ocho Luces.",
+        8, Color(0xFFD957FF), Color(0xFF6EF7FF), Color(0xFF8F21B8)
+    )
+)
+
+private fun skinDe(progress: Progress): Skin =
+    Skins.firstOrNull { it.id == progress.skinEquipada } ?: Skins[0]
 
 // --------------------------- Voz de Dian (Gemini) --------------------------
 // Frases cortas en momentos clave, con tono emotivo según el lugar.
@@ -569,6 +810,7 @@ private sealed interface Screen {
     data object Mapa : Screen
     data object QueEs : Screen
     data object Ajustes : Screen
+    data object Botin : Screen
     data class Aprender(val table: Int) : Screen
     data class Batalla(val table: Int) : Screen
     data class Practicar(val table: Int?, val jefeFinal: Boolean = false) : Screen
@@ -597,7 +839,7 @@ private fun TablasApp() {
 
     BackHandler(enabled = screen !is Screen.Inicio) {
         screen = when (screen) {
-            Screen.Mapa, Screen.Intro, Screen.QueEs, Screen.Ajustes -> Screen.Inicio
+            Screen.Mapa, Screen.Intro, Screen.QueEs, Screen.Ajustes, Screen.Botin -> Screen.Inicio
             else -> Screen.Mapa
         }
         homeRefresh++
@@ -619,6 +861,7 @@ private fun TablasApp() {
                     },
                     onQueEs = { screen = Screen.QueEs },
                     onReto = { screen = Screen.Practicar(null) },
+                    onBotin = { screen = Screen.Botin },
                     onAjustes = { screen = Screen.Ajustes }
                 )
                 Screen.Intro -> IntroScreen(
@@ -636,7 +879,20 @@ private fun TablasApp() {
                     onReto = { screen = Screen.Practicar(null) }
                 )
                 Screen.QueEs -> QueEsScreen(progress = progress, onBack = { screen = Screen.Inicio })
-                Screen.Ajustes -> AjustesScreen(progress = progress, onBack = { screen = Screen.Inicio })
+                Screen.Botin -> BotinScreen(
+                    progress = progress,
+                    onBack = { screen = Screen.Inicio }
+                )
+                Screen.Ajustes -> AjustesScreen(
+                    progress = progress,
+                    onBack = { screen = Screen.Inicio },
+                    onReiniciado = {
+                        // Juego nuevo: al inicio, y la intro vuelve a salir
+                        // al tocar ¡JUGAR! (intro_vista se borró).
+                        homeRefresh++
+                        screen = Screen.Inicio
+                    }
+                )
                 is Screen.Aprender -> AprenderScreen(
                     progress = progress,
                     table = s.table,
@@ -696,26 +952,37 @@ private fun Fondo() {
         label = "drift"
     )
     Canvas(Modifier.fillMaxSize()) {
+        // Obsidiana cálida con resplandor de antorcha y fósforo CRT.
         drawRect(
             brush = Brush.verticalGradient(
-                listOf(Color(0xFFFFF6E9), Color(0xFFFFE8C7), Color(0xFFDFF3FA))
+                listOf(Color(0xFF1C2432), Obsidiana, Abismo)
             )
         )
-        val bubbles = listOf(
-            Triple(0.12f, 0.10f, 46f) to SoftBlue,
-            Triple(0.88f, 0.16f, 60f) to Amber,
-            Triple(0.80f, 0.82f, 72f) to Color(0xFFFFC8DD),
-            Triple(0.08f, 0.88f, 54f) to Color(0xFFBDE0FE),
-            Triple(0.55f, 0.05f, 30f) to Color(0xFFCDB4DB)
+        val glows = listOf(
+            Triple(0.14f, 0.10f, 150f) to Fosforo,
+            Triple(0.88f, 0.16f, 170f) to Oro,
+            Triple(0.82f, 0.84f, 190f) to Furia,
+            Triple(0.08f, 0.88f, 150f) to ParryAzul,
+            Triple(0.55f, 0.45f, 220f) to Esmeralda
         )
-        bubbles.forEachIndexed { i, (pos, color) ->
-            val wobble = sin((drift * 2 * PI + i).toDouble()).toFloat() * 14f
+        glows.forEachIndexed { i, (pos, color) ->
+            val wobble = sin((drift * 2 * PI + i).toDouble()).toFloat() * 16f
             drawCircle(
-                color = color.copy(alpha = 0.35f),
+                brush = Brush.radialGradient(
+                    listOf(color.copy(alpha = 0.16f), Color.Transparent)
+                ),
                 radius = pos.third,
                 center = Offset(size.width * pos.first, size.height * pos.second + wobble)
             )
         }
+        // Viñeta de cueva: bordes más oscuros, centro vivo.
+        drawRect(
+            brush = Brush.radialGradient(
+                listOf(Color.Transparent, Abismo.copy(alpha = 0.55f)),
+                center = Offset(size.width / 2, size.height * 0.45f),
+                radius = size.maxDimension * 0.75f
+            )
+        )
     }
 }
 
@@ -731,25 +998,28 @@ private fun BigButton(
     onClick: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    val shape = RoundedCornerShape(14.dp)
-    // Botón tipo bloque: bisel duro, borde cacao grueso y sombra sólida
-    // desplazada, sin blur. Como una pieza de cartón grueso del taller.
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(8.dp)
+    // Botón bloque voxel (Dungeons): bisel luminoso arriba, sombra dura
+    // desplazada y squash físico al presionar, sin blur.
     Box(modifier.padding(bottom = 7.dp)) {
         Box(
             Modifier
                 .matchParentSize()
-                .offset(y = 7.dp)
+                .offset(y = if (pressed) 2.dp else 7.dp)
                 .clip(shape)
-                .background(CacaoOscuro)
+                .background(SombraDura)
         )
         Box(
             Modifier
                 .fillMaxWidth()
+                .offset(y = if (pressed) 5.dp else 0.dp)
                 .clip(shape)
                 .background(color)
-                .border(3.dp, Cacao, shape)
+                .border(3.dp, SombraDura, shape)
                 .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = interaction,
                     indication = null
                 ) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -785,7 +1055,7 @@ private fun BigButton(
 
 @Composable
 private fun BackButton(onBack: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(8.dp)
     Box(Modifier.padding(bottom = 5.dp)) {
         Box(
             Modifier
@@ -803,7 +1073,7 @@ private fun BackButton(onBack: () -> Unit) {
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
-                ) { Sounds.tap(); onBack() }
+                ) { Sounds.piedra(); onBack() }
                 .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -839,7 +1109,20 @@ private fun GruposVisual(
         maxOf(a, b) <= 7 -> 21.dp
         else -> 16.dp
     }
-    Cristal(modifier = modifier, fondoBlur = fondoBlur, shape = RoundedCornerShape(24.dp)) {
+    // Conteo uno por uno: cada grupo se enciende con su nota, en orden,
+    // para que se vea y se oiga «a sumado b veces» (misión y secreto).
+    var grupoActivo by remember(a, b) { mutableIntStateOf(-1) }
+    LaunchedEffect(a, b) {
+        grupoActivo = -1
+        delay(280)
+        for (i in 0 until b) {
+            grupoActivo = i
+            Sounds.contar(i)
+            delay(360)
+        }
+        grupoActivo = b // todos encendidos al terminar de contar
+    }
+    Cristal(modifier = modifier, fondoBlur = fondoBlur, shape = RoundedCornerShape(12.dp)) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -848,7 +1131,12 @@ private fun GruposVisual(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
-            "$a sumado $b ${if (b == 1) "vez" else "veces"}",
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = MultAOsc)) { append("$a") }
+                append(" sumado ")
+                withStyle(SpanStyle(color = MultBOsc)) { append("$b") }
+                append(if (b == 1) " vez" else " veces")
+            },
             color = Ink,
             fontSize = 20.sp,
             fontWeight = FontWeight.Black
@@ -856,34 +1144,50 @@ private fun GruposVisual(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 "multiplicando: $a",
-                color = Blue,
+                color = MultAOsc,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Black
             )
             Text(
                 "multiplicador: $b",
-                color = Pink,
+                color = MultBOsc,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Black
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             repeat(b) { row ->
+                val encendido = row <= grupoActivo
                 Row(
                     Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(color.copy(alpha = if (row % 2 == 0) 0.16f else 0.08f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            MultB.copy(alpha = if (row == grupoActivo) 0.38f else 0.14f)
+                        )
+                        .border(
+                            2.dp,
+                            if (row == grupoActivo) MultBOsc else MultB.copy(alpha = 0.45f),
+                            RoundedCornerShape(10.dp)
+                        )
                         .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     repeat(a) {
                         Box(
                             Modifier
                                 .size(dot)
                                 .clip(CircleShape)
-                                .background(color)
+                                .background(if (encendido) MultA else MultA.copy(alpha = 0.25f))
+                                .border(2.dp, MultAOsc, CircleShape)
                         )
                     }
+                    Text(
+                        "= $a",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (encendido) MultAOsc else Ink.copy(alpha = 0.4f)
+                    )
                 }
             }
         }
@@ -928,7 +1232,11 @@ private fun Cristal(
         Box(
             Modifier
                 .clip(shape)
-                .background(Papel)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFFF9F1DE), Pergamino, Color(0xFFE4D3B0))
+                    )
+                )
                 .border(3.dp, Cacao, shape)
         ) {
             if (fondoBlur != null) {
@@ -980,9 +1288,9 @@ private fun FondoEscena(fondo: Int, velo: Float = 0.30f) {
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = velo),
-                            Color.White.copy(alpha = velo * 0.35f),
-                            CacaoOscuro.copy(alpha = 0.28f)
+                            Obsidiana.copy(alpha = velo),
+                            Obsidiana.copy(alpha = velo * 0.35f),
+                            Abismo.copy(alpha = 0.45f)
                         )
                     )
                 )
@@ -1089,6 +1397,360 @@ private fun TarjetaTitulo(
     }
 }
 
+// ---------------------- Piezas del calabozo -------------------------------
+
+/** Panel de piedra tallada con remaches de hierro (Dungeons). */
+@Composable
+private fun PanelPiedra(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(modifier.padding(bottom = 6.dp)) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .offset(y = 6.dp)
+                .clip(shape)
+                .background(SombraDura)
+        )
+        Box(
+            Modifier
+                .clip(shape)
+                .background(Brush.verticalGradient(listOf(Piedra, Basalto)))
+                .border(3.dp, SombraDura, shape)
+        ) {
+            Canvas(Modifier.matchParentSize()) {
+                val r = 4f
+                val inset = 12f
+                listOf(
+                    Offset(inset, inset), Offset(size.width - inset, inset),
+                    Offset(inset, size.height - inset),
+                    Offset(size.width - inset, size.height - inset)
+                ).forEach { c ->
+                    drawCircle(Color(0xFF6C7B94), radius = r, center = c)
+                    drawCircle(Obsidiana, radius = r * 0.45f, center = c)
+                }
+            }
+            content()
+        }
+    }
+}
+
+/** Pastilla de estadística oscura: ⭐, ✨ chispas, 👑 coronas. */
+@Composable
+private fun StatPill(texto: String, color: Color = Pergamino) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF10151D))
+            .border(2.dp, PiedraClara, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(texto, fontSize = 18.sp, fontWeight = FontWeight.Black, color = color)
+    }
+}
+
+/**
+ * Fogata rúnica del Campamento Vivo: círculo de runas, piedras, troncos
+ * y llamas animadas. El fuego crece con las chispas encendidas.
+ */
+@Composable
+private fun FogataRunica(chispas: Int, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "fogata")
+    val t by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "fogata-t"
+    )
+    Canvas(modifier) {
+        val cx = size.width / 2
+        val baseY = size.height * 0.82f
+        val escala = 0.75f + chispas * 0.045f
+        // Resplandor cálido
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Furia.copy(alpha = 0.35f), Color.Transparent)
+            ),
+            radius = size.minDimension * 0.62f * escala,
+            center = Offset(cx, baseY - size.height * 0.22f)
+        )
+        // Círculo rúnico en el suelo
+        drawOval(
+            color = Fosforo.copy(alpha = 0.55f + 0.3f * t),
+            topLeft = Offset(cx - size.width * 0.42f, baseY - size.height * 0.10f),
+            size = Size(size.width * 0.84f, size.height * 0.20f),
+            style = Stroke(width = 3f)
+        )
+        for (i in 0 until 9) {
+            val ang = i * (2 * PI / 9) + t * 0.25
+            val rx = cx + cos(ang).toFloat() * size.width * 0.42f
+            val ry = baseY + sin(ang).toFloat() * size.height * 0.10f
+            drawCircle(
+                if (i < chispas) FosforoBrillo else PiedraClara,
+                radius = if (i < chispas) 5f else 3.5f,
+                center = Offset(rx, ry)
+            )
+        }
+        // Piedras del fogón
+        for (i in 0 until 7) {
+            val ang = PI * (0.08 + i * 0.14)
+            val rx = cx + cos(ang).toFloat() * size.width * 0.30f
+            val ry = baseY + sin(ang).toFloat() * size.height * 0.055f
+            drawRoundRect(
+                color = Piedra,
+                topLeft = Offset(rx - 13f, ry - 9f),
+                size = Size(26f, 18f),
+                cornerRadius = CornerRadius(5f, 5f)
+            )
+            drawRoundRect(
+                color = BordePiedra,
+                topLeft = Offset(rx - 13f, ry - 9f),
+                size = Size(26f, 6f),
+                cornerRadius = CornerRadius(5f, 5f)
+            )
+        }
+        // Troncos cruzados
+        listOf(-0.5f, 0.45f, 0.05f).forEach { inclinacion ->
+            drawLine(
+                color = Color(0xFF5B4636),
+                start = Offset(cx - size.width * 0.20f, baseY + inclinacion * 14f),
+                end = Offset(cx + size.width * 0.20f, baseY - inclinacion * 14f),
+                strokeWidth = 13f,
+                cap = StrokeCap.Round
+            )
+        }
+        // Llamas en capas, bailando
+        val altura = size.height * 0.58f * escala
+        listOf(
+            Triple(Furia, 1f, 0f),
+            Triple(Color(0xFFFF8A3D), 0.72f, 0.6f),
+            Triple(Oro, 0.46f, 1.2f),
+            Triple(OroLuz, 0.26f, 1.8f)
+        ).forEach { (color, factor, fase) ->
+            val balanceo = sin((t * 2 * PI + fase).toDouble()).toFloat() * 9f
+            val ancho = size.width * 0.20f * factor
+            val alto = altura * factor * (0.92f + 0.14f * t)
+            val path = Path().apply {
+                moveTo(cx - ancho, baseY - 4f)
+                quadraticBezierTo(
+                    cx - ancho * 0.7f, baseY - alto * 0.55f,
+                    cx + balanceo, baseY - alto
+                )
+                quadraticBezierTo(
+                    cx + ancho * 0.7f, baseY - alto * 0.55f,
+                    cx + ancho, baseY - 4f
+                )
+                quadraticBezierTo(cx, baseY + 8f, cx - ancho, baseY - 4f)
+                close()
+            }
+            drawPath(path, color.copy(alpha = 0.92f))
+        }
+        // Brasas subiendo
+        for (i in 0 until 10) {
+            val fase = (t + i * 0.137f) % 1f
+            val ex = cx + sin((fase * 9 + i * 2.4).toDouble()).toFloat() * size.width * 0.13f
+            val ey = baseY - fase * altura * 1.25f
+            drawCircle(
+                Oro.copy(alpha = (1f - fase) * 0.9f),
+                radius = 3.2f * (1f - fase) + 1f,
+                center = Offset(ex, ey)
+            )
+        }
+    }
+}
+
+/** Los 9 monolitos del campamento: se encienden con cada chispa. */
+@Composable
+private fun Monolitos(chispas: Int, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "monolitos")
+    val t by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "monolitos-t"
+    )
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        for (i in 0 until 9) {
+            val encendido = i < chispas
+            val alto = 34 + (i % 3) * 12
+            val flota = sin((t * 2 * PI + i * 0.8).toDouble()).toFloat() * 3f
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    if (encendido) "✨" else "·",
+                    fontSize = 15.sp,
+                    color = if (encendido) FosforoBrillo else PiedraClara
+                )
+                Box(
+                    Modifier
+                        .offset(y = flota.dp)
+                        .width(24.dp)
+                        .height(alto.dp)
+                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                if (encendido) listOf(PiedraClara, Piedra)
+                                else listOf(Pizarra, Basalto)
+                            )
+                        )
+                        .border(
+                            2.dp,
+                            if (encendido) Fosforo else SombraDura,
+                            RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "${i + 2}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (encendido) FosforoBrillo else BordePiedra
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Dian con espada y escudo rúnicos de la skin equipada (equivalente del
+ * rig de Gemini con las imágenes existentes): la hoja a su derecha y el
+ * escudo a su izquierda, dibujados en Canvas sin tapar su cara.
+ */
+@Composable
+private fun DianConArmas(
+    imageRes: Int,
+    skin: Skin,
+    imageHeight: Int = 200,
+    furia: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "dian-armas")
+    val t by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "dian-armas-t"
+    )
+    Box(modifier, contentAlignment = Alignment.Center) {
+        if (furia) {
+            Canvas(Modifier.size((imageHeight * 1.25f).dp)) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Furia.copy(alpha = 0.45f), Color.Transparent)
+                    ),
+                    radius = size.minDimension / 2,
+                    center = center
+                )
+            }
+        }
+        Image(
+            painter = painterResource(imageRes),
+            contentDescription = "Dian con espada y escudo",
+            modifier = Modifier
+                .height(imageHeight.dp)
+                .offset(y = (-4 * t).dp)
+        )
+        // Escudo rúnico a la izquierda, espada a la derecha.
+        Canvas(
+            Modifier
+                .matchParentSize()
+                .offset(y = (-4 * t).dp)
+        ) {
+            val h = size.height
+            val w = size.width
+            // Escudo
+            val escX = w * 0.06f
+            val escY = h * 0.52f
+            val escW = w * 0.20f
+            val escH = h * 0.34f
+            val escudoPath = Path().apply {
+                moveTo(escX, escY)
+                lineTo(escX + escW, escY)
+                lineTo(escX + escW, escY + escH * 0.55f)
+                quadraticBezierTo(
+                    escX + escW, escY + escH * 0.9f,
+                    escX + escW / 2, escY + escH
+                )
+                quadraticBezierTo(
+                    escX, escY + escH * 0.9f,
+                    escX, escY + escH * 0.55f
+                )
+                close()
+            }
+            drawPath(escudoPath, skin.escudo)
+            drawPath(escudoPath, SombraDura, style = Stroke(width = 5f))
+            drawCircle(skin.brillo, radius = escW * 0.20f,
+                center = Offset(escX + escW / 2, escY + escH * 0.42f))
+            drawCircle(skin.hoja, radius = escW * 0.11f,
+                center = Offset(escX + escW / 2, escY + escH * 0.42f))
+            // Espada en diagonal, punta arriba
+            val baseX = w * 0.86f
+            val baseY = h * 0.88f
+            val puntaX = w * 0.99f
+            val puntaY = h * 0.30f
+            val hojaPath = Path().apply {
+                moveTo(baseX - 7f, baseY)
+                lineTo(puntaX - 9f, puntaY + 26f)
+                lineTo(puntaX, puntaY)
+                lineTo(puntaX + 4f, puntaY + 30f)
+                lineTo(baseX + 8f, baseY)
+                close()
+            }
+            drawPath(hojaPath, skin.hoja)
+            drawPath(hojaPath, SombraDura, style = Stroke(width = 4f))
+            drawLine(
+                skin.brillo,
+                Offset(baseX, baseY - 6f), Offset(puntaX - 2f, puntaY + 22f),
+                strokeWidth = 4f, cap = StrokeCap.Round
+            )
+            // Guarda y mango
+            drawLine(
+                Oro, Offset(baseX - 20f, baseY + 4f), Offset(baseX + 20f, baseY - 8f),
+                strokeWidth = 10f, cap = StrokeCap.Round
+            )
+            drawLine(
+                Color(0xFF5B4636), Offset(baseX, baseY + 2f),
+                Offset(baseX - 8f, baseY + h * 0.10f),
+                strokeWidth = 11f, cap = StrokeCap.Round
+            )
+            drawCircle(skin.brillo, radius = 7f,
+                center = Offset(baseX - 9f, baseY + h * 0.11f))
+        }
+    }
+}
+
+/** Operación protagonista: a celeste, b rosa, sobre piedra oscura. */
+@Composable
+private fun OperacionColoreada(a: Int, b: Int, fontSize: Int = 58) {
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = MultA)) { append("$a") }
+            append(" × ")
+            withStyle(SpanStyle(color = MultB)) { append("$b") }
+            append(" = ?")
+        },
+        fontSize = fontSize.sp,
+        fontWeight = FontWeight.Black,
+        color = Pergamino,
+        textAlign = TextAlign.Center
+    )
+}
+
 // ------------------------- Pantalla de inicio ------------------------------
 
 @Composable
@@ -1098,10 +1760,13 @@ private fun InicioScreen(
     onJugar: () -> Unit,
     onQueEs: () -> Unit,
     onReto: () -> Unit,
+    onBotin: () -> Unit,
     onAjustes: () -> Unit
 ) {
     val totalStars = remember(refreshKey) { progress.totalStars() }
     val chispas = remember(refreshKey) { progress.totalChispas() }
+    val coronas = remember(refreshKey) { progress.coronas() }
+    val skin = remember(refreshKey) { skinDe(progress) }
     // Dian entra con salto elástico y «encendido CRT» de su pantalla.
     val entrada = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
@@ -1122,7 +1787,7 @@ private fun InicioScreen(
         )
     }
     Box(Modifier.fillMaxSize()) {
-        FondoEscena(R.drawable.escena_reino, velo = 0.04f)
+        FondoEscena(R.drawable.escena_reino, velo = 0.34f)
         ChispasFlotando(Modifier.fillMaxSize())
         Column(
             Modifier
@@ -1135,60 +1800,63 @@ private fun InicioScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Marcador de cartón: estrellitas y chispas.
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Papel)
-                        .border(3.dp, Cacao, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        "⭐ $totalStars   ✨ $chispas/9",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Ink
-                    )
+                // Marcadores del campamento: estrellas, chispas y coronas.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatPill("⭐ $totalStars", OroLuz)
+                    StatPill("✨ $chispas/9", FosforoBrillo)
+                    StatPill("👑 $coronas", OroLuz)
                 }
                 // Engrane grande y visible: ajustes para adultos (voz).
                 Box(
                     Modifier
                         .size(62.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Papel)
-                        .border(3.dp, Cacao, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Pergamino)
+                        .border(3.dp, SombraDura, RoundedCornerShape(10.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) { Sounds.tap(); onAjustes() },
+                        ) { Sounds.piedra(); onAjustes() },
                     contentAlignment = Alignment.Center
                 ) {
                     Text("⚙️", fontSize = 32.sp)
                 }
             }
             Spacer(Modifier.height(8.dp))
-            TituloEsculpido("¡A MULTIPLICAR!", fontSize = 46)
+            TituloEsculpido("¡A MULTIPLICAR!", fontSize = 44)
             Text(
-                "✨ El Reino de los Números ✨",
-                fontSize = 19.sp,
+                "🔥 Campamento del Reino de los Números 🔥",
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Black,
-                color = CremaCRT
+                color = FosforoBrillo,
+                textAlign = TextAlign.Center
             )
             Spacer(Modifier.weight(1f))
-            // Dian grande, protagonista del menú, con salto elástico.
-            Image(
-                painter = painterResource(R.drawable.dian_saludando_feliz),
-                contentDescription = "Dian saludando",
-                modifier = Modifier
-                    .height(235.dp)
-                    .graphicsLayer(
-                        scaleX = 0.6f + 0.4f * entrada.value,
-                        scaleY = (0.15f + 0.85f * entrada.value).coerceAtLeast(0.05f),
-                        translationY = (1f - entrada.value) * 90f
-                    )
-            )
-            Spacer(Modifier.height(6.dp))
-            Cristal(shape = RoundedCornerShape(16.dp)) {
+            // Dian protagonista con su espada/escudo, junto a la fogata
+            // rúnica; los 9 monolitos se encienden con cada chispa.
+            Box(contentAlignment = Alignment.BottomCenter) {
+                FogataRunica(
+                    chispas = chispas,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(128.dp)
+                )
+                DianConArmas(
+                    imageRes = R.drawable.dian_saludando_feliz,
+                    skin = skin,
+                    imageHeight = 188,
+                    modifier = Modifier
+                        .graphicsLayer(
+                            scaleX = 0.6f + 0.4f * entrada.value,
+                            scaleY = (0.15f + 0.85f * entrada.value).coerceAtLeast(0.05f),
+                            translationY = (1f - entrada.value) * 90f
+                        )
+                        .offset(y = (-52).dp)
+                )
+            }
+            Monolitos(chispas = chispas, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            Cristal(shape = RoundedCornerShape(12.dp)) {
                 Text(
                     "¡Hola! Soy Dian, el guardián de la Multiplicación ✨",
                     fontSize = 19.sp,
@@ -1199,13 +1867,13 @@ private fun InicioScreen(
                 )
             }
             Spacer(Modifier.weight(1f))
-            // Botón principal tipo bloque, gigante y al alcance del pulgar.
+            // Botón principal voxel, gigante y al alcance del pulgar.
             BigButton(
                 text = "▶️ ¡JUGAR!",
-                color = VerdeTaller,
+                color = EsmeraldaOsc,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 40
-            ) { Sounds.tap(); onJugar() }
+            ) { Sounds.piedra(); onJugar() }
             Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth(),
@@ -1216,21 +1884,193 @@ private fun InicioScreen(
                     color = Purple,
                     modifier = Modifier.weight(1f),
                     fontSize = 21
-                ) { Sounds.tap(); onQueEs() }
+                ) { Sounds.piedra(); onQueEs() }
                 BigButton(
                     text = "🚀 Reto mezclado",
-                    color = RojoCorbata,
+                    color = JefeRojo,
                     modifier = Modifier.weight(1f),
                     fontSize = 21
-                ) { Sounds.tap(); onReto() }
+                ) { Sounds.piedra(); onReto() }
             }
             Spacer(Modifier.height(10.dp))
             BigButton(
-                text = "⚙️ Ajustes (voz de Dian)",
-                color = AzulCRT,
+                text = "🎁 Botín: espada y escudo",
+                color = ParryOsc,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 20
-            ) { Sounds.tap(); onAjustes() }
+            ) { Sounds.cofre(); onBotin() }
+        }
+    }
+}
+
+// --------------------------- Botín y skins ---------------------------------
+
+@Composable
+private fun BotinScreen(progress: Progress, onBack: () -> Unit) {
+    var equipada by remember { mutableStateOf(progress.skinEquipada) }
+    val coronas = progress.coronas()
+    val chispas = progress.totalChispas()
+    val skinActual = Skins.firstOrNull { it.id == equipada } ?: Skins[0]
+    LaunchedEffect(Unit) {
+        DianVoice.speak(
+            progress,
+            "¡Este es tu botín, campeón! Con coronas desbloqueas espadas y escudos nuevos.",
+            "alegre y orgulloso"
+        )
+    }
+    Box(Modifier.fillMaxSize()) {
+        FondoEscena(R.drawable.escena_reino, velo = 0.38f)
+        ChispasFlotando(Modifier.fillMaxSize(), cantidad = 18)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BackButton(onBack)
+                Spacer(Modifier.width(12.dp))
+                TarjetaTitulo(
+                    "🎁 Botín del héroe",
+                    fontSize = 27,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatPill("👑 $coronas coronas", OroLuz)
+                StatPill("✨ $chispas/9 chispas", FosforoBrillo)
+            }
+            Spacer(Modifier.height(6.dp))
+            DianConArmas(
+                imageRes = R.drawable.dian_saludando_encanto,
+                skin = skinActual,
+                imageHeight = 215
+            )
+            Cristal(shape = RoundedCornerShape(12.dp)) {
+                Text(
+                    "⚔️ ${skinActual.nombre} equipada",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Ink,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            // Vitrina de chispas: los 9 monolitos del reino.
+            PanelPiedra(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "✨ Chispas del reino",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        color = FosforoBrillo
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Monolitos(chispas = chispas, modifier = Modifier.fillMaxWidth())
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Skins.forEach { skin ->
+                val desbloqueada = coronas >= skin.coronasReq
+                val esEquipada = equipada == skin.id
+                PanelPiedra(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                if (desbloqueada) {
+                                    equipada = skin.id
+                                    progress.skinEquipada = skin.id
+                                    Sounds.espada()
+                                    DianVoice.speakNow(
+                                        progress,
+                                        "¡${skin.nombre} equipada! ¡Qué bien te queda, campeón!",
+                                        "feliz y celebrando"
+                                    )
+                                } else {
+                                    Sounds.block()
+                                    DianVoice.speakNow(
+                                        progress,
+                                        "Esa hoja pide ${skin.coronasReq} coronas. " +
+                                            "Enciende más chispas y será tuya, campeón.",
+                                        "cariñoso y animando, sin regañar"
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Muestra de la hoja y el escudo de la skin.
+                        Canvas(Modifier.size(width = 54.dp, height = 64.dp)) {
+                            val hojaPath = Path().apply {
+                                moveTo(size.width * 0.62f, size.height * 0.92f)
+                                lineTo(size.width * 0.88f, size.height * 0.16f)
+                                lineTo(size.width * 0.98f, 0f)
+                                lineTo(size.width * 0.98f, size.height * 0.22f)
+                                lineTo(size.width * 0.74f, size.height * 0.92f)
+                                close()
+                            }
+                            drawPath(hojaPath, if (desbloqueada) skin.hoja else PiedraClara)
+                            drawPath(hojaPath, SombraDura, style = Stroke(width = 3f))
+                            val escPath = Path().apply {
+                                moveTo(0f, size.height * 0.28f)
+                                lineTo(size.width * 0.52f, size.height * 0.28f)
+                                lineTo(size.width * 0.52f, size.height * 0.66f)
+                                quadraticBezierTo(
+                                    size.width * 0.52f, size.height * 0.9f,
+                                    size.width * 0.26f, size.height
+                                )
+                                quadraticBezierTo(
+                                    0f, size.height * 0.9f, 0f, size.height * 0.66f
+                                )
+                                close()
+                            }
+                            drawPath(escPath, if (desbloqueada) skin.escudo else Pizarra)
+                            drawPath(escPath, SombraDura, style = Stroke(width = 3f))
+                            drawCircle(
+                                if (desbloqueada) skin.brillo else BordePiedra,
+                                radius = 6f,
+                                center = Offset(size.width * 0.26f, size.height * 0.55f)
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                skin.nombre,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (desbloqueada) Pergamino else BordePiedra
+                            )
+                            Text(
+                                when {
+                                    esEquipada -> "✅ Equipada"
+                                    desbloqueada -> skin.desc
+                                    else -> "🔒 Requiere ${skin.coronasReq} 👑 coronas"
+                                },
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (esEquipada) FosforoBrillo
+                                else Pergamino.copy(alpha = 0.75f)
+                            )
+                        }
+                        if (desbloqueada && !esEquipada) {
+                            Text("👆", fontSize = 26.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            Spacer(Modifier.height(10.dp))
         }
     }
 }
@@ -1358,13 +2198,13 @@ private fun MapaScreen(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Cristal(fondoBlur = R.drawable.escena_puente_blur, shape = RoundedCornerShape(22.dp)) {
+            Cristal(fondoBlur = R.drawable.escena_puente_blur, shape = RoundedCornerShape(12.dp)) {
                 Text(
                     if (chispas >= 9) "✨ ¡Reino encendido! ¡Lo lograste! 🎉"
-                    else "✨ Chispas encendidas: $chispas de 9",
+                    else "✨ Chispas: $chispas de 9   ·   👑 Coronas: ${progress.coronas()}",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Black,
-                    color = Orange,
+                    color = MultBOsc,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                 )
             }
@@ -1386,21 +2226,34 @@ private fun MapaScreen(
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                // Nodo del camino con el número de la tabla.
+                // Monolito del camino: se enciende en fósforo con su chispa.
                 Box(
                     Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(if (encendida) DoradoChispa else Papel)
-                        .border(3.dp, Cacao, CircleShape),
+                        .width(52.dp)
+                        .height(66.dp)
+                        .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                if (encendida) listOf(PiedraClara, Piedra)
+                                else listOf(Pizarra, Basalto)
+                            )
+                        )
+                        .border(
+                            3.dp,
+                            if (encendida) Fosforo else SombraDura,
+                            RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        "${lugar.table}",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Black,
-                        color = CacaoOscuro
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (encendida) "✨" else "🌑", fontSize = 16.sp)
+                        Text(
+                            "${lugar.table}",
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (encendida) FosforoBrillo else BordePiedra
+                        )
+                    }
                 }
                 Spacer(Modifier.width(10.dp))
                 Box(
@@ -1511,6 +2364,8 @@ private fun QueEsScreen(progress: Progress, onBack: () -> Unit) {
     var a by remember { mutableIntStateOf(3) }
     var b by remember { mutableIntStateOf(4) }
 
+    Box(Modifier.fillMaxSize()) {
+        FondoEscena(R.drawable.escena_ciudad, velo = 0.42f)
     Column(
         Modifier
             .fillMaxSize()
@@ -1521,11 +2376,10 @@ private fun QueEsScreen(progress: Progress, onBack: () -> Unit) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BackButton(onBack)
             Spacer(Modifier.width(12.dp))
-            Text(
-                "El secreto de Dian 🔑",
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Black,
-                color = Ink
+            TarjetaTitulo(
+                "🔑 El secreto de Dian",
+                fontSize = 26,
+                modifier = Modifier.weight(1f)
             )
         }
         Spacer(Modifier.height(14.dp))
@@ -1535,18 +2389,18 @@ private fun QueEsScreen(progress: Progress, onBack: () -> Unit) {
             "Multiplicar es sumar el mismo número varias veces 🎁",
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
-            color = Ink,
+            color = Pergamino,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(18.dp))
 
         // La operación con sus partes, cada una de un color.
         Row(verticalAlignment = Alignment.Top) {
-            ParteOperacion("$a", "multiplicando", Blue)
-            Text(" × ", fontSize = 44.sp, fontWeight = FontWeight.Black, color = Ink)
-            ParteOperacion("$b", "multiplicador", Pink)
-            Text(" = ", fontSize = 44.sp, fontWeight = FontWeight.Black, color = Ink)
-            ParteOperacion("${a * b}", "producto", Green)
+            ParteOperacion("$a", "multiplicando", MultA)
+            Text(" × ", fontSize = 44.sp, fontWeight = FontWeight.Black, color = Pergamino)
+            ParteOperacion("$b", "multiplicador", MultB)
+            Text(" = ", fontSize = 44.sp, fontWeight = FontWeight.Black, color = Pergamino)
+            ParteOperacion("${a * b}", "producto", Fosforo)
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -1554,7 +2408,7 @@ private fun QueEsScreen(progress: Progress, onBack: () -> Unit) {
                 "El multiplicador dice cuántas veces se suma 🔁\n" +
                 "Y el resultado es el producto ✨",
             fontSize = 18.sp,
-            color = Ink.copy(alpha = 0.75f),
+            color = Pergamino.copy(alpha = 0.85f),
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
@@ -1566,28 +2420,28 @@ private fun QueEsScreen(progress: Progress, onBack: () -> Unit) {
             "$a × $b quiere decir: $a sumado $b veces",
             fontSize = 20.sp,
             fontWeight = FontWeight.Black,
-            color = Ink,
+            color = Pergamino,
             textAlign = TextAlign.Center
         )
         Text(
             "También es un arreglo: $b filas con $a en cada fila 🧱",
             fontSize = 17.sp,
-            color = Ink.copy(alpha = 0.75f),
+            color = Pergamino.copy(alpha = 0.85f),
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(20.dp))
 
-        Text("¡Pruébalo tú! Cambia los números 👇", fontSize = 20.sp, fontWeight = FontWeight.Black, color = Ink)
+        Text("¡Pruébalo tú! Cambia los números 👇", fontSize = 20.sp, fontWeight = FontWeight.Black, color = Pergamino)
         Spacer(Modifier.height(10.dp))
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Stepper(value = a, color = Blue, onChange = { a = it })
-            Text("×", fontSize = 34.sp, fontWeight = FontWeight.Black, color = Ink)
-            Stepper(value = b, color = Pink, onChange = { b = it })
+            Stepper(value = a, color = MultAOsc, onChange = { a = it })
+            Text("×", fontSize = 34.sp, fontWeight = FontWeight.Black, color = Pergamino)
+            Stepper(value = b, color = MultBOsc, onChange = { b = it })
         }
         Spacer(Modifier.height(20.dp))
 
@@ -1610,11 +2464,12 @@ private fun QueEsScreen(progress: Progress, onBack: () -> Unit) {
         Text(
             "Si giras el arreglo, los puntitos son los mismos 😲",
             fontSize = 17.sp,
-            color = Ink.copy(alpha = 0.75f),
+            color = Pergamino.copy(alpha = 0.85f),
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(24.dp))
+    }
     }
 }
 
@@ -1627,7 +2482,7 @@ private fun ParteOperacion(numero: String, nombre: String, color: Color) {
                 .background(color)
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
-            Text(numero, fontSize = 40.sp, fontWeight = FontWeight.Black, color = Color.White)
+            Text(numero, fontSize = 40.sp, fontWeight = FontWeight.Black, color = Obsidiana)
         }
         Spacer(Modifier.height(4.dp))
         Text(nombre, fontSize = 16.sp, fontWeight = FontWeight.Black, color = color)
@@ -1642,7 +2497,7 @@ private fun Stepper(value: Int, color: Color, onChange: (Int) -> Unit) {
             "$value",
             fontSize = 38.sp,
             fontWeight = FontWeight.Black,
-            color = Ink,
+            color = Pergamino,
             modifier = Modifier.width(52.dp),
             textAlign = TextAlign.Center
         )
@@ -1712,9 +2567,9 @@ private fun AprenderScreen(
         Box(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(PizarraCRT)
-                .border(3.dp, Cacao, RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(12.dp))
+                .background(Brush.verticalGradient(listOf(Piedra, Basalto)))
+                .border(3.dp, SombraDura, RoundedCornerShape(12.dp))
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Column(
@@ -1747,7 +2602,7 @@ private fun AprenderScreen(
         Text(
             "$table × un número = el $table sumado ese número de veces 🎁\nToca una fila para ver los puntitos 👇",
             fontSize = 17.sp,
-            color = Ink.copy(alpha = 0.75f),
+            color = Pergamino.copy(alpha = 0.9f),
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
@@ -1764,9 +2619,9 @@ private fun AprenderScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(if (isOpen) color.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.8f))
-                    .border(2.dp, color.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isOpen) Pergamino else Pergamino.copy(alpha = 0.92f))
+                    .border(3.dp, if (isOpen) color else SombraDura, RoundedCornerShape(10.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -2080,7 +2935,7 @@ private fun PracticarScreen(
                     },
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Black,
-                    color = Ink,
+                    color = Pergamino,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .weight(1f)
@@ -2090,7 +2945,7 @@ private fun PracticarScreen(
                     if (streak >= 2) "🔥 $streak" else "⭐ $correctCount",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Black,
-                    color = Orange
+                    color = OroLuz
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -2140,35 +2995,26 @@ private fun PracticarScreen(
             )
             Spacer(Modifier.height(16.dp))
 
-            // La pregunta, protagonista gigante, sobre cristal borroso.
-            Cristal(
-                modifier = Modifier.fillMaxWidth(),
-                fondoBlur = fondoBlur,
-                shape = RoundedCornerShape(32.dp)
-            ) {
+            // La pregunta, protagonista gigante, sobre piedra del calabozo:
+            // a celeste (multiplicando), b rosa (multiplicador).
+            PanelPiedra(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .padding(vertical = if (showGroups) 10.dp else 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        "$a × $b = ?",
-                        fontSize = if (showGroups) 50.sp else 62.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Ink,
-                        textAlign = TextAlign.Center
-                    )
+                    OperacionColoreada(a, b, fontSize = if (showGroups) 50 else 62)
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(
                             "multiplicando",
-                            color = Blue,
+                            color = MultA,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Black
                         )
                         Text(
                             "multiplicador",
-                            color = Pink,
+                            color = MultB,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Black
                         )
@@ -2194,9 +3040,9 @@ private fun PracticarScreen(
                         Box(
                             Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(bg)
-                                .border(3.dp, Cacao, RoundedCornerShape(16.dp))
+                                .border(3.dp, SombraDura, RoundedCornerShape(8.dp))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -2296,10 +3142,11 @@ private fun PracticarScreen(
 }
 
 // ------------------------------- Batalla -----------------------------------
-// Tipo God of War, amable para 7 años: un enemigo por lugar guarda la
-// chispa; el niño resuelve operaciones contra reloj generoso y cada
-// acierto le hace daño. Si falla, el enemigo se defiende sin castigo;
-// si se acaba el tiempo, Dian anima a intentarlo otra vez.
+// Edición Calabozo: jefe estilo Souls amable para 7 años. Barra carmesí
+// con daño fantasma y diamantes de fase, Postura/Stagger + ¡REMATE
+// RÚNICO!, Parry/Esquive con telégrafo táctil (aro que se contrae),
+// Furia del Fósforo (críticos x2), Batería Estus y Rescate de Hermano
+// Mayor: nunca hay Game Over, Dian siempre te levanta el ánimo.
 
 @Composable
 private fun BatallaScreen(
@@ -2310,6 +3157,7 @@ private fun BatallaScreen(
 ) {
     val lugar = lugarDe(table)
     val color = tableColor(table)
+    val skin = remember { skinDe(progress) }
     val sessionId = remember { Random.nextInt() }
     var round by remember { mutableIntStateOf(0) }
     val questions = remember(sessionId, round) {
@@ -2325,29 +3173,107 @@ private fun BatallaScreen(
     var finished by remember(round) { mutableStateOf(false) }
     var victory by remember(round) { mutableStateOf(false) }
     var hitKey by remember(round) { mutableIntStateOf(0) }
-    var blockKey by remember(round) { mutableIntStateOf(0) }
     var confettiKey by remember(round) { mutableIntStateOf(0) }
     var combo by remember(round) { mutableIntStateOf(0) }
+    // Mecánicas del calabozo
+    var postura by remember(round) { mutableIntStateOf(0) }
+    var stagger by remember(round) { mutableStateOf(false) }
+    var animo by remember(round) { mutableIntStateOf(100) }
+    var estus by remember(round) { mutableIntStateOf(3) }
+    var furia by remember(round) { mutableIntStateOf(0) }
+    var furiaCargas by remember(round) { mutableIntStateOf(0) }
+    var teleActivo by remember(round) { mutableStateOf(false) }
+    var teleT by remember(round) { mutableFloatStateOf(0f) }
+    var respuestasDesdeTele by remember(round) { mutableIntStateOf(0) }
+    var banner by remember(round) { mutableStateOf("") }
+    var ultimoDano by remember(round) { mutableIntStateOf(0) }
+    var ultimoCrit by remember(round) { mutableStateOf(false) }
+    var flashKey by remember(round) { mutableIntStateOf(0) }
 
     val (a, b) = questions[index % questions.size]
     val answer = a * b
     val options = remember(sessionId, round, index) { makeOptions(a, b) }
     val answered = selected != -1
     val wasCorrect = answered && selected == answer
+    val fase = when {
+        hp > 66 -> 1
+        hp > 33 -> 2
+        else -> 3
+    }
 
-    // Reloj generoso: se pausa mientras Dian muestra el resultado.
-    LaunchedEffect(round, finished, answered) {
-        while (!finished && !answered && secondsLeft > 0) {
+    fun rescate(motivo: String) {
+        animo = 65
+        banner = "💖 ¡Rescate de Hermano Mayor! Dian te pasa energía de su monitor."
+        Sounds.rescate()
+        DianVoice.speakNow(
+            progress,
+            "¡Ey, campeón! Tu hermano mayor te cubre. $motivo ¡Ánimo arriba y seguimos!",
+            "cariñoso y animando, sin regañar"
+        )
+    }
+
+    fun checkStagger() {
+        if (postura >= 100 && !stagger && hp > 0) {
+            postura = 100
+            stagger = true
+            Sounds.posturaRota()
+            banner = "💫 ¡Postura rota! El ${lugar.enemigo} está mareado…"
+            DianVoice.speakNow(
+                progress,
+                "¡Está mareado, campeón! ¡Toca el Remate Rúnico dorado!",
+                "emocionado y animando"
+            )
+        }
+    }
+
+    fun victoria() {
+        finished = true
+        victory = true
+        teleActivo = false
+        progress.completarMision(table)
+        progress.saveStars(table, if (secondsLeft >= 60) 3 else 2)
+        Sounds.fanfare()
+        Sounds.cofre()
+        DianVoice.speak(
+            progress,
+            "¡Victoria, campeón! Venciste al ${lugar.enemigo} y encendiste la chispa de " +
+                "${lugar.nombre}. ¡Ganaste una corona para tu botín!",
+            "majestuoso y épico, celebrando a un héroe"
+        )
+    }
+
+    fun golpeRecibido() {
+        teleActivo = false
+        animo -= 18
+        Sounds.block()
+        if (animo <= 0) {
+            rescate("No pasa nada por caer: aquí nadie pierde.")
+        } else {
+            banner = "🌀 ¡Te tocó suavecito! Usa 🛡️ Parry o 💨 Esquiva cuando se acerque."
+            DianVoice.speakNow(
+                progress,
+                "¡Uuuy! Casi, campeón. La próxima, parry en el aro verde.",
+                "cariñoso y animando, sin regañar"
+            )
+        }
+    }
+
+    // Reloj generoso y sin Game Over: si se acaba, Dian rescata y da más
+    // tiempo. Se pausa mientras se ve el resultado o el telégrafo.
+    LaunchedEffect(round, finished, answered, teleActivo) {
+        while (!finished && !answered && !teleActivo && secondsLeft > 0) {
             delay(1000)
-            if (!finished && !answered) secondsLeft--
+            if (!finished && !answered && !teleActivo) secondsLeft--
         }
         if (secondsLeft <= 0 && !finished) {
-            finished = true
-            victory = false
-            DianVoice.speak(
+            secondsLeft = 90
+            animo = 100
+            banner = "⏳ ¡Dian te da más tiempo y ánimo lleno! Sin prisa, campeón."
+            Sounds.rescate()
+            DianVoice.speakNow(
                 progress,
-                "¡Se acabó el tiempo, campeón! No pasa nada: el ${lugar.enemigo} " +
-                    "sigue ahí y tú ya sabes más. ¡Inténtalo otra vez!",
+                "¡Sin prisa, campeón! Te doy más tiempo. El ${lugar.enemigo} " +
+                    "sigue ahí y tú ya sabes más. ¡Seguimos!",
                 "cariñoso y animando, sin regañar"
             )
         }
@@ -2357,7 +3283,8 @@ private fun BatallaScreen(
         DianVoice.speak(
             progress,
             "¡Batalla! El ${lugar.enemigo} guarda la chispa. Resuelve las " +
-                "multiplicaciones y cada acierto le hará daño. ¡Tú puedes, campeón!",
+                "multiplicaciones, rompe su postura y haz parry cuando te avise. " +
+                "¡Tú puedes, campeón!",
             "épico y emocionante, como una batalla de cuento"
         )
         DianVoice.preload(
@@ -2371,14 +3298,37 @@ private fun BatallaScreen(
         }
     }
 
-    // Avance automático tras ver el golpe o la defensa.
+    // Avance automático tras ver el golpe; cada 2 respuestas el jefe
+    // anuncia su ataque amigable con el aro telégrafo.
     LaunchedEffect(answered, index, round) {
         if (answered && !finished) {
             delay(1400)
             if (!finished) {
                 index++
                 selected = -1
+                if (respuestasDesdeTele >= 2 && hp > 0) {
+                    respuestasDesdeTele = 0
+                    teleT = 0f
+                    teleActivo = true
+                    Sounds.telegrafo()
+                    banner = "⚠️ ¡El ${lugar.enemigo} prepara ${lugar.enemigoEmoji} su ataque! " +
+                        "¡Parry en el aro verde o esquiva!"
+                }
             }
+        }
+    }
+
+    // El aro se contrae en 2.6 s generosos; si nadie toca nada, golpe
+    // suavecito al ánimo (y rescate si llega a cero, nunca Game Over).
+    LaunchedEffect(teleActivo, round) {
+        if (teleActivo) {
+            teleT = 0f
+            val inicio = System.currentTimeMillis()
+            while (teleActivo && teleT < 1f) {
+                delay(40)
+                teleT = ((System.currentTimeMillis() - inicio) / 2600f).coerceAtMost(1f)
+            }
+            if (teleActivo && teleT >= 1f && !finished) golpeRecibido()
         }
     }
 
@@ -2387,17 +3337,12 @@ private fun BatallaScreen(
         animationSpec = tween(450),
         label = "hp"
     )
-    // Lag bar: la barra blanca persigue despacio a la de vida.
+    // Daño fantasma diferido: la barra crema persigue despacio a la carmesí.
     val lagFraction by animateFloatAsState(
         targetValue = hp / 100f,
         animationSpec = tween(1500),
         label = "hp-lag"
     )
-    val fase = when {
-        hp > 66 -> 1
-        hp > 33 -> 2
-        else -> 3
-    }
     val chispaVuelo = remember { Animatable(1f) }
     LaunchedEffect(hitKey) {
         if (hitKey > 0) {
@@ -2414,14 +3359,32 @@ private fun BatallaScreen(
             shake.animateTo(0f, tween(70))
         }
     }
+    // Hitstop del parry perfecto: destello breve que congela el momento.
+    val flash = remember { Animatable(0f) }
+    LaunchedEffect(flashKey) {
+        if (flashKey > 0) {
+            flash.snapTo(0.55f)
+            flash.animateTo(0f, tween(420))
+        }
+    }
+    val pulsoRemate = rememberInfiniteTransition(label = "remate")
+    val escalaRemate by pulsoRemate.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(420, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "remate-escala"
+    )
 
     Box(Modifier.fillMaxSize()) {
-        FondoEscena(lugar.fondo, velo = 0.12f)
+        FondoEscena(lugar.fondo, velo = 0.30f)
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -2434,147 +3397,538 @@ private fun BatallaScreen(
                     "⚔️ Batalla",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Black,
-                    color = Ink
+                    color = Pergamino
                 )
-                Cristal(fondoBlur = lugar.fondoBlur, shape = RoundedCornerShape(20.dp)) {
+                Cristal(fondoBlur = lugar.fondoBlur, shape = RoundedCornerShape(10.dp)) {
                     Text(
-                        "⏳ Sin prisa ${secondsLeft / 60}:${"%02d".format(secondsLeft % 60)}",
+                        "⏳ ${secondsLeft / 60}:${"%02d".format(secondsLeft % 60)}",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Black,
-                        color = if (secondsLeft <= 20) RedSoft else Ink,
+                        color = if (secondsLeft <= 20) JefeRojo else Ink,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
             if (!finished) {
-                // El enemigo, protagonista, con su barra de vida.
-                Cristal(
-                    modifier = Modifier.fillMaxWidth(),
-                    fondoBlur = lugar.fondoBlur,
-                    shape = RoundedCornerShape(28.dp)
-                ) {
+                // HUD de jefe Souls: nombre en estandarte carmesí, barra
+                // carmesí + fantasma crema + diamantes Fase I/II, postura.
+                PanelPiedra(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(
-                            "${lugar.enemigoEmoji} ${lugar.enemigo}",
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Ink
-                        )
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    Brush.verticalGradient(listOf(JefeRojo, JefeOsc))
+                                )
+                                .border(3.dp, SombraDura, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 16.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                "${lugar.enemigoEmoji} ${lugar.enemigo.uppercase()}",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 lugar.enemigoEmoji,
-                                fontSize = (84 + fase * 10).sp,
+                                fontSize = (72 + fase * 8).sp,
                                 modifier = Modifier.offset(x = shake.value.dp)
                             )
+                            if (stagger) {
+                                Text(
+                                    "💫 ⭐ 💫",
+                                    fontSize = 30.sp,
+                                    modifier = Modifier.offset(y = (-52).dp)
+                                )
+                            }
                             if (answered && wasCorrect) {
                                 Text(
-                                    "💥 -20",
-                                    fontSize = 34.sp,
+                                    "💥 -$ultimoDano" + if (ultimoCrit) " ¡CRÍTICO!" else "",
+                                    fontSize = 30.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = RedSoft,
-                                    modifier = Modifier.offset(x = 64.dp, y = (-30).dp)
+                                    color = if (ultimoCrit) Furia else JefeRojo,
+                                    modifier = Modifier.offset(x = 72.dp, y = (-34).dp)
                                 )
                             }
                             if (answered && !wasCorrect) {
                                 Text(
                                     "🛡️ ¡Se defendió!",
-                                    fontSize = 24.sp,
+                                    fontSize = 23.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = Blue,
-                                    modifier = Modifier.offset(y = (-46).dp)
+                                    color = ParryAzul,
+                                    modifier = Modifier.offset(y = (-50).dp)
                                 )
                             }
                         }
-                        // Barra de vida con lag bar blanca detrás.
-                        Box(
+                        // Barra Souls con diamantes de fase en 66 y 33.
+                        BoxWithConstraints(
                             Modifier
                                 .fillMaxWidth()
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(PizarraCRT)
-                                .border(3.dp, Cacao, RoundedCornerShape(8.dp))
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Abismo)
+                                .border(3.dp, SombraDura, RoundedCornerShape(6.dp))
                         ) {
                             Box(
                                 Modifier
                                     .fillMaxWidth(lagFraction.coerceIn(0f, 1f))
-                                    .height(24.dp)
-                                    .background(Color.White.copy(alpha = 0.9f))
+                                    .height(26.dp)
+                                    .background(JefeLag)
                             )
                             Box(
                                 Modifier
                                     .fillMaxWidth(hpFraction.coerceIn(0f, 1f))
-                                    .height(24.dp)
+                                    .height(26.dp)
                                     .background(
-                                        Brush.horizontalGradient(listOf(RedSoft, Orange))
+                                        Brush.horizontalGradient(listOf(JefeOsc, JefeRojo))
                                     )
                             )
+                            listOf(0.33f, 0.66f).forEach { marca ->
+                                Box(
+                                    Modifier
+                                        .offset(x = maxWidth * marca - 7.dp, y = 6.dp)
+                                        .size(14.dp)
+                                        .graphicsLayer(rotationZ = 45f)
+                                        .background(Oro)
+                                        .border(2.dp, SombraDura)
+                                )
+                            }
+                            Text(
+                                "$hp / 100",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
                         }
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(5.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("I", "II", "III").forEachIndexed { i, romano ->
+                                    Text(
+                                        "◆ Fase $romano",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (fase == i + 1) OroLuz
+                                        else Pergamino.copy(alpha = 0.45f)
+                                    )
+                                }
+                            }
+                            if (combo >= 2) {
+                                Text(
+                                    "🔥 Combo x$combo",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = FuriaLuz
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        // Postura / Stagger
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "💫 Postura",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                color = OroLuz
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Abismo)
+                                    .border(2.dp, SombraDura, RoundedCornerShape(5.dp))
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth((postura / 100f).coerceIn(0f, 1f))
+                                        .height(14.dp)
+                                        .background(if (stagger) Furia else Oro)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (stagger) "¡ROTA!" else "$postura%",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (stagger) FuriaLuz else OroLuz
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+
+                // Dian con espada/escudo y su globo: nunca tapa la pregunta.
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DianConArmas(
+                        imageRes = when {
+                            teleActivo -> R.drawable.dian_encogido_sorpresa
+                            answered && wasCorrect -> R.drawable.dian_senalando_derecha_feliz
+                            answered -> R.drawable.dian_encogido_sorpresa
+                            else -> R.drawable.dian_neutra_curiosidad
+                        },
+                        skin = skin,
+                        imageHeight = 112,
+                        furia = furiaCargas > 0
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Cristal(
+                        modifier = Modifier.weight(1f),
+                        fondoBlur = lugar.fondoBlur,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
                         Text(
-                            "❤️ Vida: $hp de 100   ·   Fase $fase de 3" +
-                                if (combo >= 2) "   ·   🔥 Combo x$combo" else "",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Ink
+                            when {
+                                teleActivo -> "¡Ahí viene! ¡Parry en el verde! 🛡️"
+                                stagger -> "¡Está mareado! ¡REMATE RÚNICO! 💥"
+                                answered && wasCorrect ->
+                                    MascotCheers[index % MascotCheers.size] +
+                                        " ¡Pum! $a × $b = $answer 💥"
+                                answered ->
+                                    MascotEncourage[index % MascotEncourage.size] +
+                                        " Se defendió: era $answer 🛡️"
+                                else -> "¿Cuánto es $a × $b? ¡Atácalo! ⚔️"
+                            },
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Ink,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
                         )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+
+                // Ánimo y Furia del Fósforo
+                PanelPiedra(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "❤️ Ánimo",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                color = FosforoBrillo,
+                                modifier = Modifier.width(86.dp)
+                            )
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Abismo)
+                                    .border(2.dp, SombraDura, RoundedCornerShape(5.dp))
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth((animo / 100f).coerceIn(0f, 1f))
+                                        .height(14.dp)
+                                        .background(
+                                            Brush.horizontalGradient(listOf(EsmeraldaOsc, Fosforo))
+                                        )
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "$animo",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                color = FosforoBrillo
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "🔥 Furia",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                color = FuriaLuz,
+                                modifier = Modifier.width(86.dp)
+                            )
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Abismo)
+                                    .border(2.dp, SombraDura, RoundedCornerShape(5.dp))
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(
+                                            if (furiaCargas > 0) 1f
+                                            else (furia / 100f).coerceIn(0f, 1f)
+                                        )
+                                        .height(14.dp)
+                                        .background(
+                                            Brush.horizontalGradient(listOf(Furia, Oro))
+                                        )
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (furiaCargas > 0) "x2 · $furiaCargas"
+                                else "$furia%",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                color = FuriaLuz
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+
+                if (banner.isNotEmpty()) {
+                    Cristal(
+                        modifier = Modifier.fillMaxWidth(),
+                        fondoBlur = lugar.fondoBlur,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            banner,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Ink,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 13.dp, vertical = 8.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                if (teleActivo) {
+                    // Telégrafo: aro que se contrae hacia la zona verde.
+                    PanelPiedra(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Canvas(Modifier.size(150.dp)) {
+                                val centro = center
+                                val radioMax = size.minDimension / 2 - 6f
+                                val radioZona = radioMax * 0.42f
+                                val radioAro = radioMax * (1f - teleT * 0.72f)
+                                drawCircle(
+                                    PiedraClara, radius = radioMax, center = centro,
+                                    style = Stroke(width = 5f)
+                                )
+                                drawCircle(
+                                    Esmeralda, radius = radioZona, center = centro,
+                                    style = Stroke(width = 12f)
+                                )
+                                drawCircle(
+                                    ParryAzul, radius = radioAro, center = centro,
+                                    style = Stroke(width = 9f)
+                                )
+                            }
+                            Text(
+                                lugar.enemigoEmoji,
+                                fontSize = 40.sp,
+                                modifier = Modifier.offset(y = (-98).dp)
+                            )
+                            Text(
+                                "🛡️ ¡PARRY cuando el aro azul toque el verde!",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Black,
+                                color = ParryAzul,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.offset(y = (-58).dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        BigButton(
+                            text = "🛡️ ¡PARRY!",
+                            color = ParryOsc,
+                            modifier = Modifier.weight(1f),
+                            fontSize = 27
+                        ) {
+                            if (teleActivo) {
+                                val perfecto = teleT >= 0.55f
+                                teleActivo = false
+                                if (perfecto) {
+                                    flashKey++
+                                    postura += 42
+                                    furia = (furia + 22).coerceAtMost(100)
+                                    Sounds.parryClang()
+                                    banner = "🛡️ ¡¡CLANG!! ¡PARRY PERFECTO! ¡Ni un rasguño!"
+                                    DianVoice.speakNow(
+                                        progress,
+                                        "¡Clang! ¡Parry de leyenda, campeón! ¡Le abriste la postura!",
+                                        "emocionado y celebrando"
+                                    )
+                                    checkStagger()
+                                } else {
+                                    postura += 14
+                                    Sounds.block()
+                                    banner = "🛡️ ¡Bloqueo! Bien hecho, campeón."
+                                    checkStagger()
+                                }
+                            }
+                        }
+                        BigButton(
+                            text = "💨 Esquiva",
+                            color = EsmeraldaOsc,
+                            modifier = Modifier.weight(1f),
+                            fontSize = 27
+                        ) {
+                            if (teleActivo) {
+                                teleActivo = false
+                                furia = (furia + 10).coerceAtMost(100)
+                                Sounds.esquiva()
+                                banner = "💨 ¡Qué rol tan fino! Ni te tocó."
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                if (stagger) {
+                    Box(Modifier.scale(escalaRemate)) {
+                        BigButton(
+                            text = "💥 ¡REMATE RÚNICO!",
+                            color = Color(0xFFC98600),
+                            modifier = Modifier.fillMaxWidth(),
+                            fontSize = 31
+                        ) {
+                            if (stagger && !finished) {
+                                stagger = false
+                                postura = 0
+                                hits++
+                                hitKey++
+                                confettiKey++
+                                ultimoDano = 30
+                                ultimoCrit = true
+                                furia = (furia + 28).coerceAtMost(100)
+                                val hpAntes = hp
+                                hp = (hp - 30).coerceAtLeast(0)
+                                Sounds.remate()
+                                banner = "💥 ¡REMATE RÚNICO! ¡Golpazo de leyenda!"
+                                if (hp <= 0) {
+                                    victoria()
+                                } else {
+                                    DianVoice.speakNow(
+                                        progress,
+                                        "¡Remate rúnico! ¡Qué golpazo, campeón!",
+                                        "emocionado y celebrando"
+                                    )
+                                    if (hpAntes > 33 && hp in 1..33) {
+                                        DianVoice.speak(
+                                            progress,
+                                            "¡Última fase, campeón! Ya casi enciendes la chispa.",
+                                            "épico y emocionante"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                // Botones tácticos grandes: Furia y Batería Estus.
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    BigButton(
+                        text = when {
+                            furiaCargas > 0 -> "🔥 ¡FURIA x2! ($furiaCargas)"
+                            furia >= 100 -> "🔥 ¡FURIA LISTA!"
+                            else -> "🔥 Furia $furia%"
+                        },
+                        color = if (furia >= 100 || furiaCargas > 0) Furia
+                        else Color(0xFF6E4A3A),
+                        modifier = Modifier.weight(1f),
+                        fontSize = 20
+                    ) {
+                        if (furia >= 100 && furiaCargas == 0) {
+                            furia = 0
+                            furiaCargas = 2
+                            Sounds.furia()
+                            banner = "🔥 ¡FURIA DEL FÓSFORO! ¡Próximos 2 golpes x2!"
+                            DianVoice.speakNow(
+                                progress,
+                                "¡Furia del Fósforo activada! ¡Golpes por dos, campeón!",
+                                "épico y emocionante"
+                            )
+                        } else if (furiaCargas == 0) {
+                            Sounds.block()
+                            banner = "🔥 La furia se carga acertando y haciendo parry."
+                        }
+                    }
+                    BigButton(
+                        text = "🧪 Estus x$estus",
+                        color = if (estus > 0 && animo < 100) EsmeraldaOsc
+                        else Color(0xFF4A5A52),
+                        modifier = Modifier.weight(1f),
+                        fontSize = 20
+                    ) {
+                        if (estus > 0 && animo < 100) {
+                            estus--
+                            animo = (animo + 45).coerceAtMost(100)
+                            Sounds.estus()
+                            banner = "🧪 ¡Batería Estus! Ánimo recargado."
+                        } else if (estus <= 0) {
+                            Sounds.block()
+                            banner = "🧪 Sin Estus: un combo de 3 aciertos recarga una."
+                        } else {
+                            banner = "🧪 ¡Ánimo lleno, campeón! Guárdala."
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
 
-                Mascot(
-                    imageRes = when {
-                        answered && wasCorrect -> R.drawable.dian_senalando_derecha_feliz
-                        answered -> R.drawable.dian_encogido_sorpresa
-                        else -> R.drawable.dian_neutra_curiosidad
-                    },
-                    message = when {
-                        answered && wasCorrect ->
-                            MascotCheers[index % MascotCheers.size] +
-                                " ¡Pum! $a × $b = $answer 💥"
-                        answered ->
-                            MascotEncourage[index % MascotEncourage.size] +
-                                " Se defendió: era $answer 🛡️"
-                        else -> "¿Cuánto es $a × $b? ¡Atácalo! ⚔️"
-                    },
-                    imageHeight = 118,
-                    fondoBlur = lugar.fondoBlur
-                )
-                Spacer(Modifier.height(12.dp))
-
-                Cristal(
-                    modifier = Modifier.fillMaxWidth(),
-                    fondoBlur = lugar.fondoBlur,
-                    shape = RoundedCornerShape(28.dp)
-                ) {
+                PanelPiedra(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         Modifier
                             .fillMaxWidth()
                             .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(
-                            "$a × $b = ?",
-                            fontSize = 52.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Ink
-                        )
+                        OperacionColoreada(a, b, fontSize = 50)
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             Text(
                                 "multiplicando",
-                                color = Blue,
+                                color = MultA,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Black
                             )
                             Text(
                                 "multiplicador",
-                                color = Pink,
+                                color = MultB,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Black
                             )
@@ -2599,76 +3953,79 @@ private fun BatallaScreen(
                             Box(
                                 Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(bg)
-                                    .border(3.dp, Cacao, RoundedCornerShape(16.dp))
+                                    .border(3.dp, SombraDura, RoundedCornerShape(8.dp))
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
-                                        enabled = !answered
+                                        enabled = !answered && !teleActivo
                                     ) {
                                         selected = option
+                                        respuestasDesdeTele++
                                         if (option == answer) {
                                             hits++
                                             hitKey++
                                             confettiKey++
                                             combo++
+                                            val crit = furiaCargas > 0
+                                            if (crit) furiaCargas--
+                                            val base = 14 + (combo * 2).coerceAtMost(8)
+                                            val dano = if (crit) base * 2 else base
+                                            ultimoDano = dano
+                                            ultimoCrit = crit
+                                            postura += if (crit) 38 else 26
+                                            furia = (furia + 22).coerceAtMost(100)
+                                            if (combo % 3 == 0 && estus < 3) {
+                                                estus++
+                                                banner = "🧪 ¡+1 Batería Estus por combo de 3!"
+                                            }
                                             val hpAntes = hp
-                                            val dano = if (combo >= 3) 25 else 20
                                             hp = (hp - dano).coerceAtLeast(0)
-                                            Sounds.hit()
-                                            if (hp > 0) {
+                                            Sounds.espada(crit)
+                                            if (hp <= 0) {
+                                                victoria()
+                                            } else {
                                                 DianVoice.speakNow(
                                                     progress,
                                                     fraseAcierto(a, b, combo) +
-                                                        " ¡Golpe de chispa!",
+                                                        if (crit) " ¡Crítico de furia!"
+                                                        else " ¡Golpe rúnico!",
                                                     "feliz y celebrando"
                                                 )
-                                            }
-                                            if (hpAntes > 66 && hp in 34..66) {
-                                                DianVoice.speak(
-                                                    progress,
-                                                    "¡Fase dos! El ${lugar.enemigo} se " +
-                                                        "sacudió las chispas. ¡Sigue así!",
-                                                    "emocionado y animando"
-                                                )
-                                            }
-                                            if (hpAntes > 33 && hp in 1..33) {
-                                                DianVoice.speak(
-                                                    progress,
-                                                    "¡Última fase, campeón! Ya casi " +
-                                                        "enciendes la chispa.",
-                                                    "épico y emocionante"
-                                                )
-                                            }
-                                            if (hp <= 0) {
-                                                finished = true
-                                                victory = true
-                                                progress.completarMision(table)
-                                                progress.saveStars(
-                                                    table,
-                                                    if (secondsLeft >= 60) 3 else 2
-                                                )
-                                                Sounds.fanfare()
-                                                DianVoice.speak(
-                                                    progress,
-                                                    "¡Victoria, campeón! Venciste al " +
-                                                        "${lugar.enemigo} y encendiste la chispa de " +
-                                                        "${lugar.nombre}. ¡Eres un héroe!",
-                                                    "majestuoso y épico, celebrando a un héroe"
-                                                )
+                                                checkStagger()
+                                                if (hpAntes > 66 && hp in 34..66) {
+                                                    DianVoice.speak(
+                                                        progress,
+                                                        "¡Fase dos! El ${lugar.enemigo} se " +
+                                                            "sacudió las chispas. ¡Sigue así!",
+                                                        "emocionado y animando"
+                                                    )
+                                                }
+                                                if (hpAntes > 33 && hp in 1..33) {
+                                                    DianVoice.speak(
+                                                        progress,
+                                                        "¡Última fase, campeón! Ya casi " +
+                                                            "enciendes la chispa.",
+                                                        "épico y emocionante"
+                                                    )
+                                                }
                                             }
                                         } else {
-                                            blockKey++
                                             combo = 0
+                                            animo -= 6
                                             Sounds.block()
-                                            DianVoice.speakNow(
-                                                progress,
-                                                fraseCasi(a, b) +
-                                                    " El ${lugar.enemigo} se defendió, " +
-                                                    "pero no pasa nada.",
-                                                "cariñoso y animando, sin regañar"
-                                            )
+                                            if (animo <= 0) {
+                                                rescate("Equivocarse también es parte de la aventura.")
+                                            } else {
+                                                DianVoice.speakNow(
+                                                    progress,
+                                                    fraseCasi(a, b) +
+                                                        " El ${lugar.enemigo} se defendió, " +
+                                                        "pero no pasa nada.",
+                                                    "cariñoso y animando, sin regañar"
+                                                )
+                                            }
                                         }
                                     }
                                     .padding(vertical = 16.dp),
@@ -2688,19 +4045,17 @@ private fun BatallaScreen(
             } else {
                 // Fin de la batalla: celebración o ánimo, nunca castigo.
                 Spacer(Modifier.height(10.dp))
-                Image(
-                    painter = painterResource(
-                        if (victory) R.drawable.dian_saludando_encanto
-                        else R.drawable.dian_encogido_feliz
-                    ),
-                    contentDescription = "Dian",
-                    modifier = Modifier.height(240.dp)
+                DianConArmas(
+                    imageRes = if (victory) R.drawable.dian_saludando_encanto
+                    else R.drawable.dian_encogido_feliz,
+                    skin = skin,
+                    imageHeight = 235
                 )
                 Spacer(Modifier.height(12.dp))
                 Cristal(
                     modifier = Modifier.fillMaxWidth(),
                     fondoBlur = lugar.fondoBlur,
-                    shape = RoundedCornerShape(28.dp)
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(
                         Modifier
@@ -2719,7 +4074,9 @@ private fun BatallaScreen(
                         Text(
                             if (victory) {
                                 "Venciste al ${lugar.enemigoEmoji} ${lugar.enemigo} con $hits golpes " +
-                                    "y encendiste la chispa de ${lugar.nombre} ✨"
+                                    "y encendiste la chispa de ${lugar.nombre} ✨\n" +
+                                    "🎁 Cofre abierto: 👑 ${progress.coronas()} coronas. " +
+                                    "Mira tu botín en el campamento."
                             } else {
                                 "El ${lugar.enemigoEmoji} ${lugar.enemigo} se quedó con $hp de vida. " +
                                     "Diste $hits golpes. ¡A la otra lo vencemos, campeón!"
@@ -2734,19 +4091,45 @@ private fun BatallaScreen(
                 Spacer(Modifier.height(20.dp))
                 BigButton(
                     text = "⚔️ ¡Otra batalla!",
-                    color = RedSoft,
+                    color = JefeRojo,
                     modifier = Modifier.fillMaxWidth(),
                     fontSize = 27
-                ) { Sounds.hit(); round++ }
+                ) { Sounds.espada(); round++ }
                 Spacer(Modifier.height(12.dp))
                 BigButton(
                     text = "🗺️ Mapa del Reino",
-                    color = Blue,
+                    color = ParryOsc,
                     modifier = Modifier.fillMaxWidth(),
                     fontSize = 27
-                ) { Sounds.tap(); onMapa() }
+                ) { Sounds.piedra(); onMapa() }
             }
             Spacer(Modifier.height(20.dp))
+        }
+        // Sobrecarga CRT de la Furia: marco naranja + scanlines.
+        if (furiaCargas > 0 && !finished) {
+            Canvas(Modifier.fillMaxSize()) {
+                var y = 0f
+                while (y < size.height) {
+                    drawRect(
+                        Furia.copy(alpha = 0.07f),
+                        topLeft = Offset(0f, y),
+                        size = Size(size.width, 3f)
+                    )
+                    y += 9f
+                }
+                drawRect(
+                    Furia.copy(alpha = 0.35f),
+                    style = Stroke(width = 10f)
+                )
+            }
+        }
+        // Destello del parry perfecto (hitstop).
+        if (flash.value > 0f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(ParryAzul.copy(alpha = flash.value * 0.5f))
+            )
         }
         // Chispa que vuela en curva Bézier hasta el enemigo al golpear.
         if (chispaVuelo.value < 1f) {
@@ -2789,6 +4172,7 @@ private fun ResultadoScreen(
         progress.saveStars(table, stars)
         if (table != null) progress.completarMision(table)
         Sounds.fanfare()
+        Sounds.cofre()
         val medalla = when (stars) {
             3 -> "¡Medalla de oro!"
             2 -> "¡Medalla de plata!"
@@ -2831,12 +4215,11 @@ private fun ResultadoScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Image(
-                painter = painterResource(R.drawable.dian_saludando_encanto),
-                contentDescription = "Dian celebrando",
-                modifier = Modifier
-                    .height(245.dp)
-                    .scale(pop.value)
+            DianConArmas(
+                imageRes = R.drawable.dian_saludando_encanto,
+                skin = skinDe(progress),
+                imageHeight = 235,
+                modifier = Modifier.scale(pop.value)
             )
             Spacer(Modifier.height(8.dp))
             Cristal(
@@ -2890,13 +4273,22 @@ private fun ResultadoScreen(
                 fontWeight = FontWeight.Black,
                 color = Orange
             )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "🎁 Cofre del calabozo: 👑 ${progress.coronas()} coronas · " +
+                    "✨ ${progress.totalChispas()}/9 chispas",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Black,
+                color = MultBOsc,
+                textAlign = TextAlign.Center
+            )
             }
             }
             Spacer(Modifier.height(24.dp))
             if (table != null && !jefeFinal) {
                 Text(
                     "⚔️ ¡Batalla desbloqueada! El jefe te espera…",
-                    fontSize = 21.sp, fontWeight = FontWeight.Black, color = RojoCorbata,
+                    fontSize = 21.sp, fontWeight = FontWeight.Black, color = OroLuz,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(10.dp))
@@ -2929,133 +4321,277 @@ private fun ResultadoScreen(
 // --------------------------- Ajustes (adultos) -----------------------------
 
 @Composable
-private fun AjustesScreen(progress: Progress, onBack: () -> Unit) {
+private fun AjustesScreen(
+    progress: Progress,
+    onBack: () -> Unit,
+    onReiniciado: () -> Unit = {}
+) {
     var keyText by remember { mutableStateOf(progress.geminiApiKey) }
     var voiceOn by remember { mutableStateOf(progress.voiceEnabled) }
     var status by remember { mutableStateOf("") }
+    var confirmarReinicio by remember { mutableStateOf(false) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp, vertical = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            BackButton(onBack)
-            Spacer(Modifier.width(12.dp))
-            Text(
-                "⚙️ Ajustes",
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Black,
-                color = Ink
-            )
-        }
-        Spacer(Modifier.height(16.dp))
-        Mascot(
-            imageRes = R.drawable.dian_pensando_analitica,
-            message = "Aquí un adulto puede darme voz 🔊"
-        )
-        Spacer(Modifier.height(18.dp))
-        Text(
-            "Voz de Dian con Gemini (opcional)",
-            fontSize = 23.sp,
-            fontWeight = FontWeight.Black,
-            color = Ink,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-                "Pega aquí tu llave gratuita de Google AI Studio. " +
-                "Se guarda solo en este teléfono, y las frases de Dian se " +
-                "guardan para sonar al instante. Sin llave o sin internet, " +
-                "la app funciona igual con sonidos y globos de texto.",
-            fontSize = 17.sp,
-            color = Ink.copy(alpha = 0.75f),
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(16.dp))
-        OutlinedTextField(
-            value = keyText,
-            onValueChange = { keyText = it },
-            label = { Text("Llave de Gemini") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(14.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+    Box(Modifier.fillMaxSize()) {
+        FondoEscena(R.drawable.escena_bosque, velo = 0.45f)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                "Voz activada",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Black,
-                color = Ink
-            )
-            Switch(
-                checked = voiceOn,
-                onCheckedChange = {
-                    voiceOn = it
-                    progress.voiceEnabled = it
-                }
-            )
-        }
-        Spacer(Modifier.height(16.dp))
-        BigButton(
-            text = "💾 Guardar llave",
-            color = Green,
-            modifier = Modifier.fillMaxWidth(),
-            fontSize = 23
-        ) {
-            progress.geminiApiKey = keyText
-            status = if (keyText.isBlank()) {
-                "Sin llave: Dian sigue con sonidos y globos 🙂"
-            } else {
-                "Llave guardada en este teléfono ✅"
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BackButton(onBack)
+                Spacer(Modifier.width(12.dp))
+                TarjetaTitulo(
+                    "⚙️ Ajustes",
+                    fontSize = 30,
+                    modifier = Modifier.weight(1f)
+                )
             }
-            Sounds.tap()
-        }
-        Spacer(Modifier.height(12.dp))
-        BigButton(
-            text = "🔊 Probar la voz",
-            color = Blue,
-            modifier = Modifier.fillMaxWidth(),
-            fontSize = 23
-        ) {
-            progress.geminiApiKey = keyText
-            if (keyText.isBlank()) {
-                status = "Primero pega tu llave de Gemini 🙂"
-            } else {
-                status = "Probando… si no suena, revisa internet o la llave."
-                DianVoice.speak(progress, "¡Hola! Soy Dian, y ya tengo voz. ¿Jugamos?", "alegre y cálido")
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        BigButton(
-            text = "🗑️ Borrar llave",
-            color = RedSoft,
-            modifier = Modifier.fillMaxWidth(),
-            fontSize = 21
-        ) {
-            keyText = ""
-            progress.geminiApiKey = ""
-            status = "Llave borrada de este teléfono."
-            Sounds.tap()
-        }
-        if (status.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
-            Text(
-                status,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink,
-                textAlign = TextAlign.Center
+            Mascot(
+                imageRes = R.drawable.dian_pensando_analitica,
+                message = "Aquí un adulto puede darme voz 🔊",
+                fondoBlur = R.drawable.escena_bosque_blur
             )
+            Spacer(Modifier.height(18.dp))
+            Cristal(
+                modifier = Modifier.fillMaxWidth(),
+                fondoBlur = R.drawable.escena_bosque_blur,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "Voz de Dian con Gemini (opcional)",
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Ink,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Pega aquí tu llave gratuita de Google AI Studio. " +
+                            "Se guarda solo en este teléfono, y las frases de Dian se " +
+                            "guardan para sonar al instante. Sin llave o sin internet, " +
+                            "la app funciona igual con sonidos y globos de texto.",
+                        fontSize = 17.sp,
+                        color = Ink.copy(alpha = 0.75f),
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedTextField(
+                        value = keyText,
+                        onValueChange = { keyText = it },
+                        label = { Text("Llave de Gemini") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Voz activada",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Ink
+                        )
+                        Switch(
+                            checked = voiceOn,
+                            onCheckedChange = {
+                                voiceOn = it
+                                progress.voiceEnabled = it
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    BigButton(
+                        text = "💾 Guardar llave",
+                        color = Green,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = 23
+                    ) {
+                        progress.geminiApiKey = keyText
+                        status = if (keyText.isBlank()) {
+                            "Sin llave: Dian sigue con sonidos y globos 🙂"
+                        } else {
+                            "Llave guardada en este teléfono ✅"
+                        }
+                        Sounds.piedra()
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    BigButton(
+                        text = "🔊 Probar la voz",
+                        color = Blue,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = 23
+                    ) {
+                        progress.geminiApiKey = keyText
+                        if (keyText.isBlank()) {
+                            status = "Primero pega tu llave de Gemini 🙂"
+                        } else {
+                            status = "Probando… si no suena, revisa internet o la llave."
+                            DianVoice.speak(progress, "¡Hola! Soy Dian, y ya tengo voz. ¿Jugamos?", "alegre y cálido")
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    BigButton(
+                        text = "🗑️ Borrar llave",
+                        color = RedSoft,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = 21
+                    ) {
+                        keyText = ""
+                        progress.geminiApiKey = ""
+                        status = "Llave borrada de este teléfono."
+                        Sounds.piedra()
+                    }
+                    if (status.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            status,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Ink,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            // Reiniciar el juego (solo adultos): borra el progreso del
+            // niño, nunca la llave de Gemini ni el interruptor de voz.
+            PanelPiedra(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "🧹 Empezar de nuevo",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Pergamino,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Borra estrellitas, chispas, coronas, botín y la intro, " +
+                            "como si el juego fuera nuevo. La llave de Gemini y " +
+                            "la voz activada se quedan como están.",
+                        fontSize = 16.sp,
+                        color = Pergamino.copy(alpha = 0.8f),
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    BigButton(
+                        text = "🧹 Reiniciar el juego",
+                        color = JefeRojo,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = 22
+                    ) {
+                        Sounds.piedra()
+                        confirmarReinicio = true
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
         }
-        Spacer(Modifier.height(24.dp))
+
+        // Confirmación para adultos: hoja propia desde abajo con scrim
+        // oscuro real (nada de AlertDialog genérico).
+        if (confirmarReinicio) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Abismo.copy(alpha = 0.78f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { confirmarReinicio = false },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                val sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(sheetShape)
+                        .background(Brush.verticalGradient(listOf(Piedra, Basalto)))
+                        .border(3.dp, SombraDura, sheetShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { /* tocar la hoja no la cierra */ }
+                        .padding(horizontal = 24.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        Modifier
+                            .width(56.dp)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(BordePiedra)
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text("🧹", fontSize = 44.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "¿Reiniciar el juego?",
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Pergamino,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Se borrarán las estrellitas ⭐, las chispas ✨, las " +
+                            "coronas 👑, el botín 🎁 y la intro vista. El juego " +
+                            "volverá a empezar como nuevo.
+
+" +
+                            "La llave de Gemini y la voz activada NO se borran.",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Pergamino.copy(alpha = 0.88f),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    BigButton(
+                        text = "🧹 Sí, reiniciar todo",
+                        color = JefeRojo,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = 23
+                    ) {
+                        progress.reiniciarJuego()
+                        confirmarReinicio = false
+                        Sounds.cofre()
+                        onReiniciado()
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    BigButton(
+                        text = "💚 No, dejarlo así",
+                        color = EsmeraldaOsc,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = 23
+                    ) {
+                        Sounds.piedra()
+                        confirmarReinicio = false
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
     }
 }
 
